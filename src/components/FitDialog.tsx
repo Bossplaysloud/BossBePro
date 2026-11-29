@@ -4,6 +4,7 @@ import {
   fitTimeSignature,
   fittingTimeSignature,
   measureCapacity,
+  measureFill,
   measureTicks,
   overflowToNewMeasure,
   reflowFrom,
@@ -43,7 +44,7 @@ export function FitDialog<C extends Content>({ measure: m, content, base, onAppl
   const unit = 3840 / ts[1]
   const total = measureTicks(measure)
   const cap = measureCapacity(ts)
-  const diff = total - cap
+  const diff = measureFill(measure, ts) // rounds away septuplet leftovers
   const fitTs = fittingTimeSignature(measure)
   const halved = scaleMeasure(content, m, 2)
   const doubled = scaleMeasure(content, m, 0.5)

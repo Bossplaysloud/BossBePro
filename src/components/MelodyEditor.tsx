@@ -46,7 +46,7 @@ import { DURATION_LABEL } from './TabEditor'
 import { useToast } from './Toast'
 import { ToolDock } from './ToolDock'
 
-const SUPERSCRIPT: Record<number, string> = { 3: '³', 5: '⁵', 6: '⁶' }
+const SUPERSCRIPT: Record<number, string> = { 3: '³', 5: '⁵', 6: '⁶', 7: '⁷' }
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B']
 
 interface Props {

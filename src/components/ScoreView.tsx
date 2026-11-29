@@ -4,7 +4,7 @@ import { useScoreZoom, useTwoPage } from '../lib/settings'
 import { ZoomSelect } from './ZoomSelect'
 import type { AlphaTabApi } from '@coderline/alphatab'
 import { db } from '../db/db'
-import { patchMidiInfoGetter } from '../lib/player'
+import { PIN_SPACE_EVENT, patchMidiInfoGetter, pinnedPlayerSpace } from '../lib/player'
 import { getSoundFont, useTheme } from '../lib/settings'
 
 export interface PlayerStatus {
@@ -87,6 +87,12 @@ function fitTitle(api: AlphaTabApi, tex: string, width: number) {
  * per line of music). They are dealt onto pages as tall as the visible area: down the left page,
  * then down the right page, then the next spread below. With no width, nothing is moved.
  */
+/** Following playback puts the played line just below a pinned player instead of under it. */
+function playerScrollOffset() {
+  const space = pinnedPlayerSpace()
+  return space ? -(space + 8) : 0
+}
+
 function arrangePages(host: HTMLElement | null, width: number | null) {
   const surface = host?.querySelector<HTMLElement>('.at-surface')
   if (!surface || !width) return
@@ -191,6 +197,7 @@ export function ScoreView({ tex, visible, profile = 'tab', range, onMeasureClick
           enableUserInteraction: false,
           scrollElement: (document.querySelector('.main') as HTMLElement | null) ?? 'html,body',
           scrollMode: latest.current.visible ? at.ScrollMode.Continuous : at.ScrollMode.Off,
+          scrollOffsetY: playerScrollOffset(),
         },
       })
       patchMidiInfoGetter(api)
@@ -260,6 +267,15 @@ export function ScoreView({ tex, visible, profile = 'tab', range, onMeasureClick
     api.updateSettings()
     api.render()
   }, [theme])
+
+  // The pinned player was switched or changed height. alphaTab reads the offset on every scroll.
+  useEffect(() => {
+    const update = () => {
+      if (apiRef.current) apiRef.current.settings.player.scrollOffsetY = playerScrollOffset()
+    }
+    window.addEventListener(PIN_SPACE_EVENT, update)
+    return () => window.removeEventListener(PIN_SPACE_EVENT, update)
+  }, [])
 
   useEffect(() => {
     const api = apiRef.current

@@ -4,8 +4,11 @@ import { randomId } from '../lib/uuid'
 
 export type Duration = 1 | 2 | 4 | 8 | 16 | 32
 export const DURATIONS: Duration[] = [1, 2, 4, 8, 16, 32]
-export type Tuplet = 3 | 5 | 6
+export type Tuplet = 3 | 5 | 6 | 7
+/** Tuplets AI recognition accepts (a misread 7 is dropped there). */
 export const TUPLETS: Tuplet[] = [3, 5, 6]
+/** Tuplets the tuplet button (U) steps through, in order, then off. */
+export const CYCLE_TUPLETS: Tuplet[] = [3, 5, 6, 7]
 export const TIME_SIGNATURES = ['2/4', '3/4', '4/4', '5/4', '6/4', '7/4', '2/2', '3/8', '5/8', '6/8', '7/8', '9/8', '12/8']
 
 /** What every note type has: ties continue the previous note; dead notes have no pitch to tie. */
@@ -56,7 +59,7 @@ export interface Cursor {
 export const WHOLE = 3840 // ticks
 export const uid = () => randomId()
 
-const TUPLET_RATIO: Record<Tuplet, number> = { 3: 2 / 3, 5: 4 / 5, 6: 4 / 6 }
+const TUPLET_RATIO: Record<Tuplet, number> = { 3: 2 / 3, 5: 4 / 5, 6: 4 / 6, 7: 4 / 7 }
 
 export function beatTicks(beat: Pick<Beat, 'duration' | 'dotted' | 'tuplet' | 'grace'>) {
   if (beat.grace) return 0
@@ -71,9 +74,14 @@ export function measureTicks(measure: Pick<Measure, 'beats'>) {
   return measure.beats.reduce((t, b) => t + beatTicks(b), 0)
 }
 
+/** Rounding left over from adding fractional tuplet lengths; real differences are whole ticks. */
+const FILL_EPS = 1e-6
+
 /** Negative = underfilled, positive = overfilled, 0 = exact. */
 export function measureFill(measure: Pick<Measure, 'beats'>, ts: [number, number]) {
-  return measureTicks(measure) - measureCapacity(ts)
+  const fill = measureTicks(measure) - measureCapacity(ts)
+  // Septuplets are not whole ticks (960 / 7 …): a full measure can add up to 959.9999999999999.
+  return Math.abs(fill) < FILL_EPS ? 0 : fill
 }
 
 const SHAPES: { ticks: number; duration: Duration; dotted?: boolean }[] = [
@@ -147,8 +155,8 @@ export function updateBeat<C extends AnyContent>(c: C, m: number, b: number, fn:
 
 export function cycleTuplet<C extends AnyContent>(c: C, m: number, b: number): C {
   return updateBeat(c, m, b, (beat) => {
-    const i = beat.tuplet ? TUPLETS.indexOf(beat.tuplet) : -1
-    const tuplet = TUPLETS[i + 1]
+    const i = beat.tuplet ? CYCLE_TUPLETS.indexOf(beat.tuplet) : -1
+    const tuplet = CYCLE_TUPLETS[i + 1]
     const { tuplet: _old, ...rest } = beat
     void _old
     return tuplet ? { ...rest, tuplet } : rest

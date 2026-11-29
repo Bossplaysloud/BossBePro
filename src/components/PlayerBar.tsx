@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { AlphaTabApi } from '@coderline/alphatab'
 import { PROGRAMS } from '../music/instruments'
-import { setCountIn as setPlayerCountIn, setLoop as setPlayerLoop, setMetronome as setPlayerMetronome, setSpeed as setPlayerSpeed } from '../lib/player'
+import { PIN_SPACE_EVENT, PIN_SPACE_VAR, setCountIn as setPlayerCountIn, setLoop as setPlayerLoop, setMetronome as setPlayerMetronome, setSpeed as setPlayerSpeed } from '../lib/player'
 import { useCountIn, useIsPhone, useMetronome, usePlayerPinned } from '../lib/settings'
 import { Icon } from './Icon'
 import { MoreMenu } from './MoreMenu'
@@ -47,6 +47,26 @@ export function PlayerBar({ api, status, midiVersion, tempo, program, onProgram,
   const [loopFrom, setLoopFrom] = useState(0)
   const [loopTo, setLoopTo] = useState(1) // exclusive
   const bpm = Math.round(tempo * speed)
+  const barRef = useRef<HTMLDivElement>(null)
+
+  // Pinned: share the bar's height so following playback stops below it instead of under it.
+  useEffect(() => {
+    const el = barRef.current
+    if (!pinned || !el) return
+    const root = document.documentElement
+    const update = () => {
+      root.style.setProperty(PIN_SPACE_VAR, `${Math.ceil(el.getBoundingClientRect().height)}px`)
+      window.dispatchEvent(new Event(PIN_SPACE_EVENT))
+    }
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      root.style.removeProperty(PIN_SPACE_VAR)
+      window.dispatchEvent(new Event(PIN_SPACE_EVENT))
+    }
+  }, [pinned, phone])
 
   useEffect(() => {
     if (api) setPlayerSpeed(api, speed)
@@ -159,7 +179,7 @@ export function PlayerBar({ api, status, midiVersion, tempo, program, onProgram,
   // Phones: one line (play, stop, tempo, speed) and the rest behind "⋯".
   if (phone)
     return (
-      <div className={`player-bar player-compact${pinned ? ' pinned' : ''}`} role="group" aria-label={t('player.title')}>
+      <div ref={barRef} className={`player-bar player-compact${pinned ? ' pinned' : ''}`} role="group" aria-label={t('player.title')}>
         {transport}
         <div className="player-tempo">
           {bpmInput}
@@ -176,7 +196,7 @@ export function PlayerBar({ api, status, midiVersion, tempo, program, onProgram,
     )
 
   return (
-    <div className={`player-bar${pinned ? ' pinned' : ''}`} role="group" aria-label={t('player.title')}>
+    <div ref={barRef} className={`player-bar${pinned ? ' pinned' : ''}`} role="group" aria-label={t('player.title')}>
       {transport}
       {timeEl}
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { continuationHint, mergeRecognitions } from './merge'
-import { emptyChart, type Recognition } from './schema'
+import { applyExpected, continuationHint, mergeRecognitions } from './merge'
+import { buildPrompt, emptyChart, type Recognition } from './schema'
 
 const r = (over: Partial<Recognition>): Recognition => ({
   notation: 'tab', title: null, strings: null, tuning: null, key: null, timeSignature: null, tempo: null, capo: null,
@@ -33,5 +33,34 @@ describe('mergeRecognitions', () => {
     expect(hint).toContain('image 2 of 3')
     expect(hint).toContain('7 strings')
     expect(hint).toContain('key Em')
+  })
+})
+
+describe('the notation the user picked', () => {
+  const mismatch = (read: string) => `read as ${read}`
+
+  it('wins over the AI reading, with a warning; auto and non-music pages are left alone', () => {
+    const tab = r({ notation: 'tab', warnings: ['w'] })
+    expect(applyExpected(tab, 'chord', mismatch)).toMatchObject({ notation: 'chord', warnings: ['w', 'read as tab'] })
+    expect(applyExpected(tab, 'tab', mismatch)).toBe(tab)
+    expect(applyExpected(tab, 'auto', mismatch)).toBe(tab)
+    const none = r({ notation: 'unknown' })
+    expect(applyExpected(none, 'chord', mismatch)).toBe(none)
+  })
+
+  it('is told to the AI as final, with only that notation\'s rules', () => {
+    const chord = buildPrompt({ language: 'en', expected: 'chord' })
+    expect(chord).toContain('set notation to "chord"')
+    expect(chord).not.toContain('First decide the notation')
+    expect(chord).toContain('- Chord charts')
+    expect(chord).not.toContain('- TAB:')
+    expect(chord).not.toContain('- Staff:')
+    const tab = buildPrompt({ language: 'en', expected: 'tab' })
+    expect(tab).toContain('- TAB:')
+    expect(tab).not.toContain('- Chord charts')
+    // Auto still lets the AI decide and gives every rule.
+    const auto = buildPrompt({ language: 'en', expected: 'auto' })
+    expect(auto).toContain('First decide the notation')
+    for (const rule of ['- TAB:', '- Staff:', '- Numbered notation:', '- Chord charts']) expect(auto).toContain(rule)
   })
 })

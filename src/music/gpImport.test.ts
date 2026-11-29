@@ -60,12 +60,23 @@ describe('GP import', () => {
   })
 
   it('splits lengths the model lacks into tied values and lists unusual tuplets', () => {
-    const { sheet, content } = tabOf(`${GTR} 5.1.4{dd} 5.1.16 0.1.2 | 1.1.8{tu (7 4)} 1.1.8{tu (7 4)} 1.1.8{tu (7 4)} 1.1.8{tu (7 4)} 1.1.8{tu (7 4)} 1.1.8{tu (7 4)} 1.1.8{tu (7 4)} 0.1.2`)
+    const nine = Array.from({ length: 9 }, () => '1.1.16{tu (9 8)}').join(' ')
+    const { sheet, content } = tabOf(`${GTR} 5.1.4{dd} 5.1.16 0.1.2 | ${nine} 0.1.2`)
     const [a, b] = content.measures[0].beats
     expect(a).toMatchObject({ duration: 4, dotted: true, notes: [{ string: 1, fret: 5 }] })
     expect(b).toMatchObject({ duration: 16, notes: [{ string: 1, fret: 5, tie: true }] })
     expect(measureFill(content.measures[0], [4, 4])).toBe(0)
-    expect(sheet.warnings).toContainEqual({ code: 'tuplet', count: 7, detail: '7:4' })
+    expect(sheet.warnings).toContainEqual({ code: 'tuplet', count: 9, detail: '9:8' })
+  })
+
+  it('keeps septuplets (7:4) as tuplets, with full measures', () => {
+    const eighths = Array.from({ length: 7 }, () => '1.1.8{tu 7}').join(' ')
+    const sixteenths = Array.from({ length: 7 }, () => '2.1.16{tu 7}').join(' ')
+    const { sheet, content } = tabOf(`${GTR} ${eighths} 0.1.2 | ${sixteenths} 3.1.4 3.1.4 3.1.4`)
+    expect(content.measures[0].beats.slice(0, 7).map((b) => [b.duration, b.tuplet])).toEqual(Array(7).fill([8, 7]))
+    expect(content.measures[1].beats.slice(0, 7).map((b) => [b.duration, b.tuplet])).toEqual(Array(7).fill([16, 7]))
+    content.measures.forEach((m) => expect(measureFill(m, [4, 4])).toBe(0))
+    expect(sheet.warnings.find((w) => w.code === 'tuplet')).toBeUndefined()
   })
 
   it('keeps rests, ties, grace notes, chords and lyrics', () => {

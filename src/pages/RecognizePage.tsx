@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { continuationHint, mergeRecognitions } from '../ai/merge'
+import { applyExpected, continuationHint, mergeRecognitions } from '../ai/merge'
 import { fuseMeasured, measuredMeasures } from '../ai/measuredStaff'
 import { buildStaffPrompt, markStaffImage, mergeStaffAnswers, STAFF_SCHEMA, staffGroups, staffLayout, staffToRecognition, subStaffLayout, type StaffAnswer } from '../ai/markedStaff'
 import { buildMarkedPrompt, layoutFromDetection, MARKED_SCHEMA, markedToRecognition, markImage, mergeMarkedAnswers, subLayout, systemGroups, type MarkedAnswer } from '../ai/markedTab'
@@ -265,7 +265,8 @@ export function RecognizePage() {
         const detection = expected === 'auto' || expected === 'tab' || expected === 'staff' ? detectCanvas(canvas) : null
         const layout = detection && expected !== 'staff' ? layoutFromDetection(detection) : null
         // Standard notation without TAB: the app finds staves and measures; the AI copies what is printed.
-        const staff = detection && !detection.staves.some((x) => x.kind === 'tab') ? staffLayout(detection) : null
+        // (Not when the user picked TAB: a TAB whose lines were not found must not turn into staff notation.)
+        const staff = detection && expected !== 'tab' && !detection.staves.some((x) => x.kind === 'tab') ? staffLayout(detection) : null
         let recognition: Recognition
         if (staff && detection) {
           // One request per staff, cut from the marked page and enlarged, so note heads, beams and
@@ -306,6 +307,8 @@ export function RecognizePage() {
           const prompt = buildPrompt({ language, expected, strings: stringsHint || undefined, context })
           recognition = await recognize(ai, { mime: 'image/jpeg', base64: await blobToBase64(blob) }, prompt, abort.current.signal)
         }
+        // The type the user picked wins over the AI's reading (later images are told it too).
+        recognition = applyExpected(recognition, expected, (read) => t('ai.notationKept', { read: t(`sheetType.${read}`), chosen: t(`sheetType.${expected}`) }))
         done.push({ pageId: page.id, blob, url: URL.createObjectURL(blob), recognition })
         setResults([...done])
       }

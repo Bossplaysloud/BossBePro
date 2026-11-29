@@ -445,6 +445,8 @@ dialog.modal.wide { width: min(760px, calc(100vw - 32px)); }
 .player-tempo input[type='range'] { width: 110px; accent-color: var(--accent); }
 .speed-label { min-width: 56px; font-variant-numeric: tabular-nums; }
 .tab-col.playing { background: color-mix(in srgb, var(--focus) 18%, transparent); }
+/* Following playback stops short of a pinned player (top) and the bottom tool panel. */
+.tab-col.playing { scroll-margin-top: calc(var(--player-pin-space, 0px) + 8px); scroll-margin-bottom: calc(var(--dock-space, 0px) + 8px); }
 .score-view.offscreen { position: absolute; left: -100000px; top: 0; width: 1000px; visibility: hidden; pointer-events: none; }
 .fb-mark.alt circle { fill: #ffffff; stroke: #1a1a1a; stroke-width: 1.5; }
 .fb-mark.alt text { fill: #1a1a1a; }

@@ -55,3 +55,13 @@ export function patchMidiInfoGetter(api: AlphaTabApi) {
     })
   }
 }
+
+/** CSS variable on the page root: the pinned player's height (unset when not pinned). */
+export const PIN_SPACE_VAR = '--player-pin-space'
+/** Fired on window whenever that height changes. */
+export const PIN_SPACE_EVENT = 'player-pin-space'
+
+/** Height covered by a pinned player at the top of the page, in pixels (0 when not pinned). */
+export function pinnedPlayerSpace() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(PIN_SPACE_VAR)) || 0
+}

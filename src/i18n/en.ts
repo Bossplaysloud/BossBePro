@@ -115,7 +115,7 @@ const en: Shape<typeof zhTW> = {
     palmMute: 'Palm mute', palmMuteShort: 'P.M.', dead: 'Dead note (x)', deadShort: 'x',
     vibrato: 'Vibrato', vibratoShort: 'Vib', letRing: 'Let ring', letRingShort: 'LR', ghost: 'Ghost note', ghostShort: 'Ghost',
     tap: 'Tapping (T)', tapShort: 'Tap',
-    tie: 'Tie (continue the previous note, for syncopation)', tieShort: 'Tie', tuplet: 'Tuplet (3 → 5 → 6)', tupletShort: 'Tuplet',
+    tie: 'Tie (continue the previous note, for syncopation)', tieShort: 'Tie', tuplet: 'Tuplet (3 → 5 → 6 → 7)', tupletShort: 'Tuplet',
   },
   chord: {
     title: 'Chord', placeholder: 'Chord name, e.g. Am7, G/B, Cmaj9', hint: 'Enter a chord name, or pick a shape to fill this beat.',
@@ -190,6 +190,7 @@ const en: Shape<typeof zhTW> = {
     cropHint: 'Drag the box around the part to recognize; smaller is more accurate.', rotate: 'Rotate', fullImage: 'Whole image', otherImage: 'Another image',
     recognize: 'Recognize', running: 'Recognizing… ({{seconds}} s)', runningHint: 'Complex sheets can take a minute or more.',
     notMusic: 'No music found in the image',
+    notationKept: 'The AI read this image as {{read}}; it was kept as {{chosen}} as you chose. Please check that nothing is missing',
     quota: {
       perMinute: 'This minute\'s free requests are used up. Wait a minute, then press Continue.',
       perDay: 'Today\'s free quota is used up; it comes back tomorrow. To go on now, choose another model in Settings (each model has its own quota).',

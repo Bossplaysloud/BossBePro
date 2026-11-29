@@ -112,6 +112,24 @@ describe('techniques', () => {
     expect(beatTicks({ duration: 8, tuplet: 3 }) * 3).toBe(beatTicks({ duration: 4 }))
   })
 
+  it('steps the tuplet button through 3, 5, 6, 7 and off; septuplets fill their measure', () => {
+    let c = emptyTab(ts)
+    const seen = []
+    for (let i = 0; i < 5; i++) {
+      c = cycleTuplet(c, 0, 0)
+      seen.push(c.measures[0].beats[0].tuplet)
+    }
+    expect(seen).toEqual([3, 5, 6, 7, undefined])
+    // Seven septuplet sixteenths take one quarter: 4/4 with three more quarters is full, not short by a rounding error.
+    const sept = { kind: 'tab' as const, version: 1 as const, measures: [{ id: 'm', beats: [...Array.from({ length: 7 }, (_, i) => ({ id: `s${i}`, duration: 16 as const, tuplet: 7 as const, notes: [] })), ...Array.from({ length: 3 }, (_, i) => ({ id: `q${i}`, duration: 4 as const, notes: [] }))] }] }
+    expect(measureFill(sept.measures[0], [4, 4])).toBe(0)
+    expect(measureFill({ beats: sept.measures[0].beats.slice(1) }, [4, 4])).toBeLessThan(0)
+    // alphaTab reads "tu 7" as seven in the time of four.
+    const score = at.importer.ScoreLoader.loadAlphaTex(tabToAlphaTex(sept, { title: 't', tempo: 90, tuning: [64, 59, 55, 50, 45, 40], timeSignature: [4, 4] }))
+    const first = score.tracks[0].staves[0].bars[0].voices[0].beats[0]
+    expect([first.tupletNumerator, first.tupletDenominator]).toEqual([7, 4])
+  })
+
   it('ties to the previous note across a bar line', () => {
     let c = setNote(emptyTab(ts), { m: 0, b: 3, s: 2 }, 9)
     c = toggleTie(c, { m: 1, b: 0, s: 2 })

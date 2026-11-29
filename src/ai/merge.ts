@@ -2,6 +2,16 @@
 
 import { emptyChart, type Recognition, type RecognizedChart } from './schema'
 
+/**
+ * The notation the user picked is final: a page the AI read as another notation is kept as the
+ * picked one, with a warning (made by `mismatch` from the AI's reading) to check its content.
+ * "auto" and pages that are not music are left as they are.
+ */
+export function applyExpected(r: Recognition, expected: 'auto' | Exclude<Recognition['notation'], 'unknown'>, mismatch: (read: Recognition['notation']) => string): Recognition {
+  if (expected === 'auto' || r.notation === 'unknown' || r.notation === expected) return r
+  return { ...r, notation: expected, warnings: [...(r.warnings ?? []), mismatch(r.notation)] }
+}
+
 /** Context passed to the AI for image n > 1 so the pages are read consistently. */
 export function continuationHint(previous: Recognition[], index: number, total: number): string {
   const known = previous.find((r) => r.notation !== 'unknown')

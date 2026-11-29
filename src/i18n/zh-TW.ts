@@ -111,7 +111,7 @@ const zhTW = {
     palmMute: '悶音（手掌制音 P.M.）', palmMuteShort: 'P.M.', dead: '死音（x 悶音刷）', deadShort: 'x',
     vibrato: '顫音', vibratoShort: '顫', letRing: '延音（Let ring）', letRingShort: '延', ghost: '幽靈音', ghostShort: '鬼',
     tap: '點弦（Tapping，T）', tapShort: '點',
-    tie: '連結線（延續前一個音，用於切分音）', tieShort: '連', tuplet: '連音（三連音 → 五連音 → 六連音）', tupletShort: '連音',
+    tie: '連結線（延續前一個音，用於切分音）', tieShort: '連', tuplet: '連音（三連音 → 五連音 → 六連音 → 七連音）', tupletShort: '連音',
   },
   chord: {
     title: '和弦', placeholder: '輸入和弦名稱，例如 Am7、G/B、Cmaj9', hint: '可輸入和弦名稱，也可選一個指法直接填入這一拍。',
@@ -186,6 +186,7 @@ const zhTW = {
     cropHint: '拖曳方框只框選要辨識的段落，範圍越小越準。', rotate: '旋轉', fullImage: '整張', otherImage: '換一張',
     recognize: '開始辨識', running: '辨識中…（{{seconds}} 秒）', runningHint: '複雜的譜可能需要一分鐘以上。',
     notMusic: '圖片裡看不到樂譜',
+    notationKept: 'AI 把這張圖判讀成{{read}}，已依你指定的{{chosen}}處理，請核對內容是否完整',
     quota: {
       perMinute: '這一分鐘的免費請求次數用完了，等一分鐘再按繼續即可。',
       perDay: '今天的免費額度用完了，明天會自動恢復；急用的話可到設定改選其他模型（每個模型的額度分開計算）。',
@@ -315,7 +316,7 @@ const zhTW = {
     show: '顯示指板', hide: '收起指板', tapHint: '點指板可在游標位置輸入音',
   },
   tuning: { save: '儲存為我的 tuning', saveTitle: '儲存 tuning', namePlaceholder: '例如：Drop C', mine: '我的 tuning', saved: '已儲存 tuning' },
-  sheetType: { tab: 'TAB 譜', staff: '五線譜', chord: '和弦譜', numbered: '數字簡譜', image: '圖片／PDF' },
+  sheetType: { tab: 'TAB 譜', staff: '五線譜', chord: '和弦彈唱譜', numbered: '數字簡譜', image: '圖片／PDF' },
   instrument: { guitar: '吉他', bass: '貝斯', ukulele: '烏克麗麗', custom: '自訂' },
   view: { arrangingTwoPage: '正在排成雙頁，長的譜需要幾秒…', twoPage: '雙頁', twoPageHint: '像翻開的書：左頁看完接右頁（看譜用；雙頁時播放游標與範圍標示不顯示）', zoom: '譜的顯示大小', list: '列表', grid: '卡片', allTags: '全部標籤' },
   settings: {

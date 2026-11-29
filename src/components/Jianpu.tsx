@@ -7,7 +7,7 @@ import { beatTicks, tsAt } from '../music/rhythm'
 import { useScoreZoom, useTwoPage } from '../lib/settings'
 import { ZoomSelect } from './ZoomSelect'
 
-const SUPERSCRIPT: Record<number, string> = { 3: '³', 5: '⁵', 6: '⁶' }
+const SUPERSCRIPT: Record<number, string> = { 3: '³', 5: '⁵', 6: '⁶', 7: '⁷' }
 
 /**
  * One beat in numbered notation: digit (0 = rest) with accidental, octave dots above/below,

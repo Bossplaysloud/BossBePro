@@ -31,7 +31,7 @@ export interface GpTrackInfo {
 
 /**
  * Something in the file that a sheet cannot hold (skipped or approximated), with how often it occurs.
- * `detail` adds specifics, e.g. the tuplet kinds ("7:4") or the capo fret.
+ * `detail` adds specifics, e.g. the tuplet kinds ("9:8") or the capo fret.
  */
 export interface GpWarning {
   code:
@@ -80,7 +80,7 @@ export function listTracks(score: Score): GpTrackInfo[] {
 
 // ---------- rhythm ----------
 
-const SUPPORTED_TUPLETS: Record<string, Tuplet> = { '3:2': 3, '5:4': 5, '6:4': 6 }
+const SUPPORTED_TUPLETS: Record<string, Tuplet> = { '3:2': 3, '5:4': 5, '6:4': 6, '7:4': 7 }
 const SHAPES = DURATIONS.flatMap((d) => [{ duration: d }, { duration: d, dotted: true }])
 const shapeTicks = (s: { duration: Duration; dotted?: boolean }) => (WHOLE / s.duration) * (s.dotted ? 1.5 : 1)
 

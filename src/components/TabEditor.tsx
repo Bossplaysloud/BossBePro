@@ -62,7 +62,7 @@ interface Props {
 }
 
 export const DURATION_LABEL: Record<Duration, string> = { 1: '1', 2: '1/2', 4: '1/4', 8: '1/8', 16: '1/16', 32: '1/32' }
-const SUPERSCRIPT: Record<number, string> = { 3: '³', 5: '⁵', 6: '⁶' }
+const SUPERSCRIPT: Record<number, string> = { 3: '³', 5: '⁵', 6: '⁶', 7: '⁷' }
 const BEND_LABEL: Record<number, string> = { 0.5: '½', 1: '1', 1.5: '1½', 2: '2' }
 
 const TWO_DIGIT_MS = 800
@@ -156,13 +156,18 @@ export function TabEditor({ content, onChange, cursor, setCursor, playing, tunin
     toText: (beats) => tabToText({ kind: 'tab', version: 1, measures: [{ id: 'clip', beats }] }, tuning),
   })
 
+  // Only when the cursor really moves: `cursor` is a new object on every render, and scrolling on
+  // each render (many times a second while playing) cancelled the smooth scroll to the played measure.
   useEffect(() => {
     rootRef.current?.querySelector('.tab-cell.cursor')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [cursor])
+  }, [cursor.m, cursor.b, cursor.s])
 
+  // Once per measure, not per beat: a new smooth scroll every beat kept restarting the last one.
+  // The column's scroll margins (CSS) keep it clear of a pinned player and the bottom tool panel.
+  const playingMeasure = playing?.m
   useEffect(() => {
-    if (playing) rootRef.current?.querySelector('.tab-col.playing')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
-  }, [playing])
+    if (playingMeasure !== undefined) rootRef.current?.querySelector('.tab-col.playing')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }, [playingMeasure])
 
   const cursorKey = `${cursor.m}:${cursor.b}:${cursor.s}`
 
