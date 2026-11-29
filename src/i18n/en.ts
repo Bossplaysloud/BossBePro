@@ -190,6 +190,7 @@ const en: Shape<typeof zhTW> = {
     cropHint: 'Drag the box around the part to recognize; smaller is more accurate.', rotate: 'Rotate', fullImage: 'Whole image', otherImage: 'Another image',
     recognize: 'Recognize', running: 'Recognizing… ({{seconds}} s)', runningHint: 'Complex sheets can take a minute or more.',
     notMusic: 'No music found in the image',
+    tsHint: 'Time signature', tsRead: 'Time signature {{ts}} as read at the start of the music; if wrong, pick it under "Time signature" and recognize again',
     notationKept: 'The AI read this image as {{read}}; it was kept as {{chosen}} as you chose. Please check that nothing is missing',
     quota: {
       perMinute: 'This minute\'s free requests are used up. Wait a minute, then press Continue.',

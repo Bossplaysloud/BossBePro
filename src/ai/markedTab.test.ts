@@ -260,3 +260,49 @@ describe('sextuplets', () => {
     expect(r.warnings).toEqual([])
   })
 })
+
+describe('rests and columns with no stem (4/4, eighths measured under the TAB)', () => {
+  const e8: ColumnRhythm = { duration: 8, dotted: false, triplet: false }
+  const none: ColumnRhythm = { duration: 1, noStem: true, dotted: false, triplet: false }
+  const col = (id: number, x: number, rhythm: ColumnRhythm, string = 1) => ({ id, staff: 0, x, rhythm, boxes: [{ string, box: { x0: x - 2, y0: 0, x1: x + 2, y1: 4 } }] })
+  const base = (columns: ReturnType<typeof col>[], measures: { no: number; columns: number[]; x0: number; x1: number }[]) => ({ strings: 6, columns, measures })
+  const read = (id: number, text: string, string = 1) => ({ id, notes: [{ string, text, technique: 'none' as const }] })
+  const answerOf = (columns: MarkedAnswer['columns'], measures: MarkedAnswer['measures']): MarkedAnswer => ({ title: null, tempo: null, timeSignature: '4/4', key: null, capo: null, tuning: null, warnings: [], columns, measures })
+
+  it('turns a rest sign boxed as a number into a rest of the value the AI gave', () => {
+    // An eighth rest (looks like a 7) boxed on string 3, then seven eighths: a full 4/4 measure.
+    const layout = base([col(1, 10, none, 3), ...[2, 3, 4, 5, 6, 7, 8].map((id) => col(id, id * 10, e8))], [{ no: 1, columns: [1, 2, 3, 4, 5, 6, 7, 8], x0: 0, x1: 100 }])
+    const a = answerOf([read(1, 'rest', 3), ...[2, 3, 4, 5, 6, 7, 8].map((id) => read(id, '1'))], [{ measure: 1, timeSignature: null, events: [ev('column', 1, '8'), ...[2, 3, 4, 5, 6, 7, 8].map((c) => ev('column', c, '8'))] }])
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats[0]).toMatchObject({ duration: '8', tab: [] })
+    expect(r.measures[0].beats.slice(1).every((b) => b.duration === '8' && b.tab.length === 1)).toBe(true)
+    expect(r.warnings).toEqual([])
+  })
+
+  it('does not take a column with no stem as a whole note: the measure decides its value', () => {
+    // Six measured eighths and one note with no stem (the AI gave no value): it fills the last quarter.
+    const layout = base([...[1, 2, 3, 4, 5, 6].map((id) => col(id, id * 10, e8)), col(7, 70, none, 2)], [{ no: 1, columns: [1, 2, 3, 4, 5, 6, 7], x0: 0, x1: 100 }])
+    const a = answerOf([1, 2, 3, 4, 5, 6, 7].map((id) => read(id, '3', id === 7 ? 2 : 1)), [{ measure: 1, timeSignature: null, events: [] }])
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats.map((b) => b.duration)).toEqual(['8', '8', '8', '8', '8', '8', '4'])
+    expect(r.warnings).toEqual([])
+  })
+
+  it('keeps the measured values and fixes the one rest the AI got wrong', () => {
+    // Measure 2 of 3: six measured eighths and a rest the AI called a half: the measure needs a quarter.
+    const cols = [...[1, 2, 3, 4, 5, 6].map((id) => col(id, 100 + id * 10, e8))]
+    const layout = base([col(7, 10, e8), ...cols, col(8, 210, e8)], [{ no: 1, columns: [7], x0: 0, x1: 100 }, { no: 2, columns: [1, 2, 3, 4, 5, 6], x0: 100, x1: 200 }, { no: 3, columns: [8], x0: 200, x1: 300 }])
+    const a = answerOf([1, 2, 3, 4, 5, 6, 7, 8].map((id) => read(id, '0')), [{ measure: 2, timeSignature: null, events: [...[1, 2, 3, 4, 5, 6].map((c) => ev('column', c, '8')), { type: 'rest' as const, column: null, duration: '2' as const, dotted: false, triplet: false }] }])
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[1].beats.map((b) => [b.duration, b.tab.length])).toEqual([['8', 1], ['8', 1], ['8', 1], ['8', 1], ['8', 1], ['8', 1], ['4', 0]])
+    expect(r.warnings.some((w) => w.startsWith('reflowed') && w.includes('2'))).toBe(false)
+  })
+
+  it('tells the AI which columns may be rests, but not marks touching only the outer lines', () => {
+    const layout = base([col(1, 10, none, 3), col(2, 20, none, 6), col(3, 30, e8)], [{ no: 1, columns: [1, 2, 3], x0: 0, x1: 100 }])
+    const prompt = buildMarkedPrompt(layout, { language: 'en' })
+    expect(prompt).toMatch(/c1: strings 3 \(no stem under it/)
+    expect(prompt).not.toMatch(/c2: strings 6 \(no stem/)
+    expect(prompt).toContain('answer "rest"')
+  })
+})

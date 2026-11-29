@@ -69,6 +69,11 @@ export interface Staff {
 
 export interface ColumnRhythm {
   duration: 1 | 2 | 4 | 8 | 16 | 32
+  /**
+   * No stem under the column while the others have one: a rest sign boxed as a number, or a whole
+   * note. Its value is then not measured (`duration` is only the whole-note guess).
+   */
+  noStem?: boolean
   dotted: boolean
   /** Under a tuplet bracket. */
   triplet: boolean
@@ -572,7 +577,7 @@ function findRhythm(g: Gray, staff: Staff): (ColumnRhythm | null)[] | undefined 
   const bracketOf = stems.map((s) => (s ? bracketAt(s.x) : -1))
   const beamed = stems.map((s) => (s ? beamsAt(s) : 0))
   return stems.map((s, i) => {
-    if (!s) return found.length >= staff.columns.length * 0.8 ? { duration: 1 as const, dotted: false, triplet: false } : null
+    if (!s) return found.length >= staff.columns.length * 0.8 ? { duration: 1 as const, noStem: true, dotted: false, triplet: false } : null
     const beams = beamed[i]
     const duration = (beams >= 3 ? 32 : beams === 2 ? 16 : beams === 1 ? 8 : below(s) < usual * 0.65 ? 2 : 4) as ColumnRhythm['duration']
     const dotted = !(beams && beamed[i + 1]) && dotAt(s)

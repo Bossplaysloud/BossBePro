@@ -180,7 +180,7 @@ export const MARKED_SCHEMA = {
               required: ['string', 'text', 'technique', 'marks'],
               properties: {
                 string: { type: 'integer' },
-                text: { type: 'string', description: 'What is written in the box: "3", "12", "x" (dead note), "(5)" (ghost), "<12>" (harmonic); "" when the box holds no fret number' },
+                text: { type: 'string', description: 'What is written in the box: "3", "12", "x" (dead note), "(5)" (ghost), "<12>" (harmonic); "rest" when the box holds a rest sign (not a number); "" when it holds nothing' },
                 technique: { type: 'string', enum: ['none', ...TECHNIQUES], description: 'Technique starting at this note: hammer (H / h or an arc to a higher number), pull (P / p or an arc to a lower number), slide (/ \\ or sl.), bend, vibrato (~), palmMute (P.M.), letRing (let ring)' },
                 marks: { type: 'array', items: { type: 'string', enum: [...NOTE_MARKS] }, description: 'Other marks printed at this number: bendHalf ("½" / "1/2" at a bend arrow), bendFull ("full"), bend1Half ("1½"), bend2 ("2"), bend (b or a bend arrow, amount not written), release (r or an arrow back down), vibrato (~ or a wavy line), harmonic (<12>, "N.H.", "Harm."), artificialHarmonic ("A.H.", "P.H.", "T.H."), tap ("T" or "tap" over the number); [] when none' },
               },
@@ -236,7 +236,7 @@ export interface MarkedAnswer {
 export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW' | 'en'; context?: string }) {
   const lang = opts.language === 'zh-TW' ? 'Traditional Chinese (繁體中文)' : 'English'
   const columns = layout.columns
-    .map((c) => `c${c.id}: strings ${c.boxes.map((b) => b.string).join(', ')}${c.grace ? ' (small numbers: a grace note)' : ''}${colTuplet(c) ? ' (under a tuplet bracket)' : ''}`)
+    .map((c) => `c${c.id}: strings ${c.boxes.map((b) => b.string).join(', ')}${c.grace ? ' (small numbers: a grace note)' : ''}${colTuplet(c) ? ' (under a tuplet bracket)' : ''}${restLike(c, layout.strings) ? ' (no stem under it: a rest sign, or a whole note)' : ''}`)
     .join('\n')
   const measures = layout.measures.map((m) => `m${m.no}: ${m.columns.length ? m.columns.map((c) => `c${c}`).join(' ') : '(no columns)'}`).join('\n')
   return [
@@ -244,7 +244,8 @@ export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW
     'I have already located every fret number: each has a thin red box, and each column of numbers has a red column number printed under the TAB. Trust these marks: do not look for other numbers and do not move numbers to other strings or columns.',
     '',
     '1. Columns: for every column below, read what is written in each of its boxes, on the strings given, top to bottom. Copy it exactly ("3", "12"); "x" for a dead note, "(5)" for a ghost note, "<12>" or "12" with "N.H."/"Harm." for a harmonic, "" if the box holds no fret number. Technique starting at that note: bend (b, or a curved arrow up with "full", "1/2"), release (r), vibrato (~ or a wavy line), palmMute (P.M. with a dashed line over it), letRing (let ring with a dashed line), harmonic; list in "marks" the bend amount ("½", "full"), vibrato, harmonic ("N.H." / "A.H.") and tapping ("T") printed at that number; for an arc with H or P, or a slide (sl., / or \\), just say hammer, pull or slide — the app measures these itself; otherwise "none".',
-    '2. Measures: for every measure below, give its rhythm left to right as events: one "column" event for each of its columns, in order, each exactly once; a "rest" event where the rhythm shows a rest; a "tie" event where a note is held on from the previous one with no new TAB number (a curved tie in the staff), meaning the previous notes are held.',
+    '   Rest signs are not fret numbers, even inside the TAB lines: an eighth rest looks like a 7 with a dot at its top (𝄾), a sixteenth rest has two such dots, a quarter rest is a zigzag (𝄽), a half rest is a small block sitting on a line and a whole rest a block hanging from a line. For a box holding a rest sign, answer "rest".',
+    '2. Measures: for every measure below, give its rhythm left to right as events: one "column" event for each of its columns, in order, each exactly once (a column read as "rest" too, with the value of that rest); a "rest" event where the rhythm shows a rest; a "tie" event where a note is held on from the previous one with no new TAB number (a curved tie in the staff), meaning the previous notes are held.',
     '   Where to read the rhythm: if a staff is printed above the TAB, a faint red dashed line runs from each column up through it — the staff note or chord on that line belongs to that column; take the value from its head, stem, flags, beams and dots. Staff notes with no line through them are rests or tied notes (tie events). If the rhythm is printed under the TAB instead (stems hanging below the numbers), read it there: a stem alone = quarter, a shorter or hollow-headed stem = half, no stem = whole, one beam or flag = eighth, two = sixteenth, three = thirty-second, a dot beside the stem adds half, and rest symbols between stems are rests.',
     '   Values: tuplet = the number printed on the bracket (3 triplet, 6 sextuplet, 5) for exactly the notes under it, 0 otherwise; six sixteenths under a "6" are one sextuplet (6), not two triplets. In 6/8, 9/8 and 12/8 the eighths are beamed in threes (one beat = three eighths). The events of each measure must add up to the time signature (6/8 = six eighths, 3/4 = three quarters); a short first measure is a pickup.',
     '3. Copy the title, tempo, time signature, key, capo (e.g. "Capo fret 3" → 3) and tuning when written.',
@@ -331,6 +332,12 @@ const parseTs = (text: string | null | undefined): [number, number] | null => {
 
 const played = (b: RecognizedBeat) => (b.grace ? 0 : (32 / Number(b.duration)) * (b.dotted ? 1.5 : 1) * tupletRatio(tupletOf(b)))
 
+/**
+ * A column with no stem under it that has a mark between the outer lines: a rest sign or a whole
+ * note. (Marks only on the top or bottom line are pieces of stems and flags touching it.)
+ */
+const restLike = (c: MarkedColumn, strings: number) => !!c.rhythm?.noStem && c.boxes.some((b) => b.string > 1 && b.string < strings)
+
 /** A column's measured tuplet: 0 outside a bracket, undefined when nothing was measured. */
 const colTuplet = (c?: MarkedColumn) => c?.tuplet ?? (c?.triplet === undefined ? undefined : c.triplet ? 3 : 0)
 
@@ -342,6 +349,12 @@ const aiTuplet = (e?: Pick<RecognizedBeat, 'tuplet' | 'triplet'>) => {
 
 /** A measured bracket decides whether a note is a tuplet; its number is the AI's reading when it gave one. */
 const decideTuplet = (measured: number | undefined, e?: Pick<RecognizedBeat, 'tuplet' | 'triplet'>) => (measured === undefined ? aiTuplet(e) : measured ? aiTuplet(e) || measured : 0)
+
+/** Plain and dotted note values with their length in 32nds. */
+const VALUES = (['1', '2', '4', '8', '16', '32'] as const).flatMap((d) => [
+  { duration: d, dotted: false, len: 32 / Number(d) },
+  { duration: d, dotted: true, len: (32 / Number(d)) * 1.5 },
+])
 
 const blankBeat = (duration: RecognizedBeat['duration'] = '8'): RecognizedBeat => ({ duration, dotted: false, tuplet: 0, chord: null, lyric: null, tab: [], pitch: null, degree: null, tie: false, x: null })
 
@@ -358,7 +371,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   const wrong: number[] = []
   // Every played column in order, to join notes by the arcs and slides the app measured.
   const sequence: { column: number; notes: RecognizedTabNote[]; grace?: boolean }[] = []
-  const edges: { index: number; no: number; have: number; total: number; out: { beats: RecognizedBeat[] }; retime: (bs: RecognizedBeat[]) => RecognizedBeat[] | null }[] = []
+  const edges: { index: number; no: number; have: number; total: number; out: { beats: RecognizedBeat[] }; retime: (bs: RecognizedBeat[]) => RecognizedBeat[] | null; fill: (bs: RecognizedBeat[]) => RecognizedBeat[] | null }[] = []
   const measures = layout.measures.map((m, mi) => {
     const answer = a.measures?.find((x) => x.measure === m.no)
     const change = parseTs(answer?.timeSignature)
@@ -376,14 +389,16 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
         const note = r ? readNote(string, r.text, r.technique, r.marks) : null
         return note ? [note] : []
       })
+      // A rest sign boxed as a number: a rest of the value the AI gave it.
+      if (!tab.length && read.some((n) => /^rest$/i.test(n.text.trim()))) return { beat: { ...blankBeat(e?.duration ?? '4'), dotted: !!e?.dotted }, x: col.x, known: !!e }
       if (!tab.length) return null
       last = tab
       sequence.push({ column: id, notes: tab, ...(col.grace ? { grace: true } : {}) })
       // Small numbers are grace notes: they take no time.
       if (col.grace) return { beat: { ...blankBeat(e?.duration === '16' || e?.duration === '32' ? e.duration : '8'), grace: true, tab }, x: col.x, known: true, measured: true }
-      // Rhythm measured under the TAB wins over what the AI read.
+      // Rhythm measured under the TAB wins over what the AI read (no stem measured: not a value).
       const r = col.rhythm
-      if (r) return { beat: { ...blankBeat(String(r.duration) as RecognizedBeat['duration']), dotted: r.dotted, tuplet: decideTuplet(r.tuplet ?? (r.triplet ? 3 : 0), e), tab }, x: col.x, known: true, measured: true }
+      if (r && !r.noStem) return { beat: { ...blankBeat(String(r.duration) as RecognizedBeat['duration']), dotted: r.dotted, tuplet: decideTuplet(r.tuplet ?? (r.triplet ? 3 : 0), e), tab }, x: col.x, known: true, measured: true }
       // A tuplet bracket measured in the staff above decides whether the note is a tuplet.
       return { beat: { ...blankBeat(e?.duration ?? '8'), dotted: !!e?.dotted, tuplet: decideTuplet(colTuplet(col), e), tab }, x: col.x, known: !!e }
     }
@@ -437,6 +452,24 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
         beats = beats.map((x, i) => (i === fits.i ? { ...x, ...longer } : x))
       }
     }
+    // With the measured values kept, the one value that was not measured (a rest, a column with no
+    // stem, a value the AI guessed) is what the measure still needs, when a note value can be that long.
+    const fillFree = (bs: RecognizedBeat[]): RecognizedBeat[] | null => {
+      const free = events.map((e, i) => (!e.measured && !bs[i]?.grace ? i : -1)).filter((i) => i >= 0)
+      if (free.length !== 1 || bs.length !== events.length) return null
+      const need = total - bs.reduce((t, b, i) => (i === free[0] ? t : t + played(b)), 0)
+      const value = VALUES.find((v) => Math.abs(v.len - need) < 1e-6)
+      if (!value) return null
+      events[free[0]].known = true // settled by the measure, not a guess any more
+      return bs.map((b, i) => (i === free[0] ? { ...b, duration: value.duration, dotted: value.dotted, tuplet: 0 } : b))
+    }
+    {
+      // A short first or last measure with every value known may be a pickup: left as it is here (see below).
+      const sum = beats.reduce((t, b) => t + played(b), 0)
+      const atEdge = (mi === 0 || mi === layout.measures.length - 1) && sum < total && events.every((e) => e.known)
+      const filled = Math.abs(sum - total) > 1e-6 && !atEdge ? fillFree(beats) : null
+      if (filled) beats = filled
+    }
     const have = beats.reduce((t, b) => t + played(b), 0)
     // Re-times the measure from the column spacing.
     const retime = (bs: RecognizedBeat[]): RecognizedBeat[] | null => {
@@ -460,7 +493,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
     const out = { timeSignature: change ? `${change[0]}/${change[1]}` : null, beats, start: null, end: null }
     // A short first or last measure may be a pickup; that is decided once both are known.
     const edge = (mi === 0 || mi === layout.measures.length - 1) && have < total && events.every((e) => e.known)
-    if (edge) edges.push({ index: mi, no: m.no, have, total, out, retime })
+    if (edge) edges.push({ index: mi, no: m.no, have, total, out, retime, fill: fillFree })
     else if (beats.length && (Math.abs(have - total) > 1e-6 || events.some((e) => !e.known))) {
       const fixed = retime(beats)
       if (fixed) {
@@ -478,6 +511,12 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   const pickup = first && ((last && Math.abs(first.have + last.have - first.total) < 1e-6) || (lastFull && first.have <= first.total / 2))
   for (const x of edges) {
     if (pickup && (x === first || x === last)) continue
+    // Not a pickup: the one unmeasured value fills it when it can, else it is re-timed.
+    const filled = x.fill(x.out.beats)
+    if (filled) {
+      x.out.beats = filled
+      continue
+    }
     const fixed = x.retime(x.out.beats)
     if (fixed) {
       x.out.beats = fixed

@@ -186,6 +186,7 @@ const zhTW = {
     cropHint: '拖曳方框只框選要辨識的段落，範圍越小越準。', rotate: '旋轉', fullImage: '整張', otherImage: '換一張',
     recognize: '開始辨識', running: '辨識中…（{{seconds}} 秒）', runningHint: '複雜的譜可能需要一分鐘以上。',
     notMusic: '圖片裡看不到樂譜',
+    tsHint: '拍號', tsRead: '拍號依譜面開頭讀到的 {{ts}}，不對的話請在「拍號」選好再辨識一次',
     notationKept: 'AI 把這張圖判讀成{{read}}，已依你指定的{{chosen}}處理，請核對內容是否完整',
     quota: {
       perMinute: '這一分鐘的免費請求次數用完了，等一分鐘再按繼續即可。',

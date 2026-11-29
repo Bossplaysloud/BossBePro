@@ -119,6 +119,34 @@ function cropStaff(src: HTMLCanvasElement, g: { x0: number; y0: number; x1: numb
   return out
 }
 
+/** A box of a canvas with a margin of `pad` around it, enlarged so it is at least 160 px tall. */
+function cropBox(src: HTMLCanvasElement, b: { x0: number; y0: number; x1: number; y1: number }, pad: number) {
+  const x0 = Math.max(0, Math.floor(b.x0 - pad))
+  const y0 = Math.max(0, Math.floor(b.y0 - pad * 0.5))
+  const w = Math.max(1, Math.min(src.width, Math.ceil(b.x1 + pad)) - x0)
+  const h = Math.max(1, Math.min(src.height, Math.ceil(b.y1 + pad * 0.5)) - y0)
+  const f = Math.max(1, Math.min(6, 160 / h))
+  const out = document.createElement('canvas')
+  out.width = Math.round(w * f)
+  out.height = Math.round(h * f)
+  const ctx = out.getContext('2d')!
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, out.width, out.height)
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(src, x0, y0, w, h, 0, 0, out.width, out.height)
+  return out
+}
+
+/** Reading the time signature cut from the start of a TAB line. */
+const TS_PROMPT =
+  'This small image is cut from the start of a line of guitar TAB: the letters T A B, then usually the time signature, maybe a rest or the first notes. The time signature is two large numbers stacked one over the other (top: beats per measure, bottom: the note value), or the sign C (4/4) or a C with a line through it (2/2). Ignore the letters T A B, fret numbers on the lines and rest signs. Reply with the time signature as "top/bottom", e.g. "4/4", "3/4", "6/8"; "" if none is printed.'
+const TS_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['timeSignature'],
+  properties: { timeSignature: { type: 'string', description: 'e.g. "4/4"; "" when none is printed' } },
+}
+
 /** Small preview of the rotated, cropped image. */
 function thumbnail(p: PageItem) {
   const c = prepared(p)
@@ -138,6 +166,8 @@ export function RecognizePage() {
   const [stage, setStage] = useState<Stage>('pick')
   const [expected, setExpected] = useState<Expected>('auto')
   const [stringsHint, setStringsHint] = useState(0)
+  // The time signature, when the user knows it ('' = read from the page).
+  const [tsHint, setTsHint] = useState('')
   const [pages, setPages] = useState<PageItem[]>([])
   const [editing, setEditing] = useState<string | null>(null)
   const [pdf, setPdf] = useState<{ doc: Awaited<ReturnType<typeof openPdf>>; page: number; preview: string } | null>(null)
@@ -289,6 +319,8 @@ export function RecognizePage() {
     const started = Date.now()
     const timer = setInterval(() => setProgress((p) => ({ ...p, elapsed: Math.round((Date.now() - started) / 1000) })), 1000)
     try {
+      // The time signature for every image: the user's, else the first one read on the page.
+      let pageTs: string | null = tsHint || null
       for (let i = done.length; i < pages.length; i++) {
         setProgress({ index: i, total: pages.length, elapsed: Math.round((Date.now() - started) / 1000) })
         const page = pages[i]
@@ -299,7 +331,7 @@ export function RecognizePage() {
         const continuation = pages.length > 1 ? continuationHint(done.map((d) => d.recognition), i, pages.length) : undefined
         // The user's note for this image goes to every prompt below, ahead of their own rules.
         const note = page.note.trim() ? `Notes from the user about this image. Follow them; where they differ from anything else in these instructions (including the marks on the image), the user's notes win:\n${page.note.trim()}` : ''
-        const context = [continuation, note].filter(Boolean).join('\n') || undefined
+        let context = [continuation, note].filter(Boolean).join('\n') || undefined
         // TAB: the app finds the lines, columns and numbers itself; the AI only reads the marked boxes and the rhythm.
         // "Skip detection": the whole image goes to the AI with the general prompt, without the app's marks.
         const detection = !page.skipDetect && (expected === 'auto' || expected === 'tab' || expected === 'staff') ? detectCanvas(canvas, detectHints(page, angle, canvas, stringsHint)) : null
@@ -307,6 +339,20 @@ export function RecognizePage() {
         // Standard notation without TAB: the app finds staves and measures; the AI copies what is printed.
         // (Not when the user picked TAB: a TAB whose lines were not found must not turn into staff notation.)
         const staff = detection && expected !== 'tab' && !detection.staves.some((x) => x.kind === 'tab') ? staffLayout(detection) : null
+        // Not set by the user: the start of the first TAB line (clef and time signature), cut out and read on its own.
+        let tsReadHere = false
+        const tsStaff = !pageTs && layout ? detection?.staves.find((x) => x.kind === 'tab') : undefined
+        if (tsStaff) {
+          const start = { x0: tsStaff.x0, y0: tsStaff.lines[0], x1: tsStaff.x0 + tsStaff.spacing * 7, y1: tsStaff.lines[tsStaff.lines.length - 1] }
+          const crop = cropBox(enhancedCanvas(canvas), start, tsStaff.spacing)
+          const answer = (await requestJson(ai, { mime: 'image/jpeg', base64: await blobToBase64(await canvasToJpeg(crop)) }, TS_PROMPT, TS_SCHEMA, abort.current.signal)) as { timeSignature?: string } | null
+          const ts = /^\s*(\d{1,2})\s*\/\s*(1|2|4|8|16)\s*$/.exec(answer?.timeSignature ?? '')
+          if (ts) {
+            pageTs = `${Number(ts[1])}/${ts[2]}`
+            tsReadHere = true
+          }
+        }
+        if (pageTs) context = [context, `The time signature is ${pageTs}${tsHint ? ' (set by the user)' : ' (read from the start of the music)'}: use it for every measure unless a change is printed at a measure.`].filter(Boolean).join('\n')
         let recognition: Recognition
         if (staff && detection) {
           // One request per staff, cut from the marked page and enlarged, so note heads, beams and
@@ -324,6 +370,7 @@ export function RecognizePage() {
           }
           // Measures the program read completely (note heads, stems, beams, dots, rests measured
           // on the image) replace the AI's copy; the AI still gives chord symbols, ties and the like.
+          if (pageTs) for (const a of answers) a.timeSignature = pageTs
           const keySig = detection.staves.find((x) => x.kind === 'staff')?.keySignature
           const fused = fuseMeasured(mergeStaffAnswers(answers), measuredMeasures(detection, staff), staff, keySig)
           recognition = staffToRecognition(fused.answer, staff)
@@ -342,11 +389,15 @@ export function RecognizePage() {
             if (!answer || typeof answer !== 'object' || !Array.isArray((answer as MarkedAnswer).columns)) throw new AiError('badOutput', JSON.stringify(answer).slice(0, 500))
             answers.push(answer as MarkedAnswer)
           }
-          recognition = markedToRecognition(mergeMarkedAnswers(answers), layout)
+          // A known time signature sets the length every measure is checked against.
+          const mergedAnswer = mergeMarkedAnswers(answers)
+          if (pageTs) mergedAnswer.timeSignature = pageTs
+          recognition = markedToRecognition(mergedAnswer, layout)
         } else {
           const prompt = buildPrompt({ language, expected, strings: stringsHint || undefined, context })
           recognition = await recognize(ai, { mime: 'image/jpeg', base64: await blobToBase64(blob) }, prompt, abort.current.signal)
         }
+        if (pageTs) recognition = { ...recognition, timeSignature: pageTs, ...(tsReadHere ? { warnings: [...recognition.warnings, t('ai.tsRead', { ts: pageTs })] } : {}) }
         // The type the user picked wins over the AI's reading (later images are told it too).
         recognition = applyExpected(recognition, expected, (read) => t('ai.notationKept', { read: t(`sheetType.${read}`), chosen: t(`sheetType.${expected}`) }))
         done.push({ pageId: page.id, blob, url: URL.createObjectURL(blob), recognition })
@@ -413,6 +464,13 @@ export function RecognizePage() {
               <select className="select" value={stringsHint} onChange={(e) => (setStringsHint(Number(e.target.value)), setResults([]))}>
                 <option value={0}>{t('ai.auto')}</option>
                 {[4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{t('sheet.stringsN', { count: n })}</option>)}
+              </select>
+            </label>
+            <label className="field">
+              <span>{t('ai.tsHint')}</span>
+              <select className="select" value={tsHint} onChange={(e) => (setTsHint(e.target.value), setResults([]))}>
+                <option value="">{t('ai.auto')}</option>
+                {TIME_SIGNATURES.map((x) => <option key={x} value={x}>{x}</option>)}
               </select>
             </label>
           </div>}
