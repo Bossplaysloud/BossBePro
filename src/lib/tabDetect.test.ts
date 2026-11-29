@@ -115,3 +115,49 @@ describe('tuplet bracket numbers', () => {
     expect(staff.tupletNumbers).toEqual([3, 6, 5])
   })
 })
+
+describe('the TAB letters and the time signature at the start of a line', () => {
+  /** A 6-line TAB (spacing 20) with a row of beams two spacings under it, optionally with "T A B" and 4/4 at its start. */
+  function sheet(opts: { letters?: boolean; timeSig?: boolean; fadeTop?: boolean }): Gray {
+    const width = 900
+    const height = 400
+    const data = new Uint8Array(width * height).fill(255)
+    const fill = (x0: number, y0: number, x1: number, y1: number, v = 30) => {
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) data[y * width + x] = v
+    }
+    const lines = [100, 120, 140, 160, 180, 200]
+    lines.forEach((y, i) => {
+      for (let x = 40; x < 860; x++) if (!(i === 0 && opts.fadeTop && x % 10 < 5)) data[y * width + x] = i === 0 && opts.fadeTop ? 190 : 60
+    })
+    for (const bx of [40, 450, 859]) fill(bx, 100, bx + 1, 200)
+    // Beams under the TAB: short thick bars along one row, two spacings below the last line.
+    for (let x = 140; x < 820; x += 60) fill(x, 238, x + 40, 242)
+    // Fret numbers with stems down to the beams.
+    for (let x = 140; x < 820; x += 30) {
+      if (x > 430 && x < 470) continue
+      fill(x - 5, 113, x + 5, 127)
+      fill(x, 205, x + 1, 240)
+    }
+    if (opts.letters) for (const y of [112, 137, 162]) fill(55, y, 68, y + 20) // T, A, B
+    if (opts.timeSig) {
+      fill(80, 102, 96, 146) // 4
+      fill(80, 154, 96, 198) // 4
+    }
+    return { width, height, data }
+  }
+  const linesOf = (g: Gray) => detectTab(g).staves.filter((s) => s.kind === 'tab').map((s) => s.lines.length)
+
+  it('takes the row of beams as two more lines when nothing marks the staff (as before)', () => {
+    expect(linesOf(sheet({}))).toEqual([8])
+  })
+  it('keeps six lines when the TAB letters show where the staff is', () => {
+    expect(linesOf(sheet({ letters: true }))).toEqual([6])
+  })
+  it('keeps six lines when the time signature shows the middle of the staff', () => {
+    expect(linesOf(sheet({ timeSig: true }))).toEqual([6])
+  })
+  it('finds a faint, broken top line the letters need', () => {
+    const d = detectTab(sheet({ letters: true, timeSig: true, fadeTop: true }))
+    expect(d.staves.filter((s) => s.kind === 'tab').map((s) => [s.lines.length, Math.round(s.lines[0])])).toEqual([[6, 100]])
+  })
+})

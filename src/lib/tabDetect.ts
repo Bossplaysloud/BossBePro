@@ -1094,6 +1094,242 @@ export function strokeStaves(g: Gray, strokes: MarkedStroke[], strings = 0): Mar
   return found.sort((a, b) => a.lines[0] - b.lines[0]).map(({ order: _o, ...staff }) => (void _o, staff))
 }
 
+// ---------- anchors at the start of a line: the TAB letters and the time signature ----------
+
+type InkBlob = { x0: number; y0: number; x1: number; y1: number }
+
+/**
+ * Pieces of ink in a window with the staff lines taken out (a pixel on a line row stays only where
+ * ink goes on above or below it: a letter or digit crossing the line, not the line itself).
+ */
+function inkBlobs(g: Gray, wx0: number, wy0: number, wx1: number, wy1: number, lineYs: number[], spacing: number): InkBlob[] {
+  const x0 = Math.max(0, Math.floor(wx0))
+  const y0 = Math.max(0, Math.floor(wy0))
+  const x1 = Math.min(g.width, Math.ceil(wx1))
+  const y1 = Math.min(g.height, Math.ceil(wy1))
+  const w = x1 - x0
+  const h = y1 - y0
+  if (w < 3 || h < 3) return []
+  const ink = (x: number, y: number) => x >= 0 && y >= 0 && x < g.width && y < g.height && g.data[y * g.width + x] < INK_DARK
+  // Lines can be several pixels thick in an enlarged image: a quarter of a spacing either side.
+  const reach = Math.max(1.5, spacing * 0.25)
+  const onLine = (y: number) => lineYs.some((l) => Math.abs(l - y) <= reach)
+  // Long horizontal stretches of ink are lines too, also ones not found yet (hidden under numbers).
+  const longRun = new Uint8Array(w * h)
+  const minRun = Math.max(8, Math.round(spacing * 1.5))
+  for (let y = 0; y < h; y++) {
+    let run = 0
+    for (let x = 0; x <= w; x++) {
+      if (x < w && ink(x + x0, y + y0)) run++
+      else {
+        if (run >= minRun) for (let k = x - run; k < x; k++) longRun[y * w + k] = 1
+        run = 0
+      }
+    }
+  }
+  const on = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const X = x + x0
+      const Y = y + y0
+      if (!ink(X, Y)) continue
+      if ((onLine(Y) || longRun[y * w + x]) && !ink(X, Math.round(Y - reach - 2)) && !ink(X, Math.round(Y + reach + 2))) continue
+      on[y * w + x] = 1
+    }
+  const out: InkBlob[] = []
+  const stack: number[] = []
+  for (let i = 0; i < on.length; i++) {
+    if (on[i] !== 1) continue
+    on[i] = 2
+    stack.push(i)
+    const b = { x0: w, y0: h, x1: -1, y1: -1 }
+    while (stack.length) {
+      const k = stack.pop()!
+      const x = k % w
+      const y = (k - x) / w
+      b.x0 = Math.min(b.x0, x)
+      b.x1 = Math.max(b.x1, x)
+      b.y0 = Math.min(b.y0, y)
+      b.y1 = Math.max(b.y1, y)
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx
+          const yy = y + dy
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h || on[yy * w + xx] !== 1) continue
+          on[yy * w + xx] = 2
+          stack.push(yy * w + xx)
+        }
+    }
+    // Specks and long thin bars (bar lines, the brace) are not letters or digits.
+    const bw = b.x1 - b.x0 + 1
+    const bh = b.y1 - b.y0 + 1
+    if (bw < spacing * 0.2 || bh < spacing * 0.3) continue
+    if (bh > spacing * 2.6 && bw < spacing * 0.5) continue
+    out.push({ x0: b.x0 + x0, y0: b.y0 + y0, x1: b.x1 + x0, y1: b.y1 + y0 })
+  }
+  return out
+}
+
+const centreX = (b: InkBlob) => (b.x0 + b.x1) / 2
+const heightOf = (b: InkBlob) => b.y1 - b.y0 + 1
+const widthOf = (b: InkBlob) => b.x1 - b.x0 + 1
+const alike = (a: number, b: number, ratio: number) => Math.max(a, b) <= Math.min(a, b) * ratio
+
+/** The "T A B" letters at the start of a TAB line: three pieces of about one size stacked in a column. */
+function findTabLetters(blobs: InkBlob[], spacing: number): InkBlob | null {
+  const letters = blobs.filter((b) => heightOf(b) <= spacing * 2.2).sort((a, b) => a.y0 - b.y0)
+  let best: InkBlob | null = null
+  for (let i = 0; i < letters.length; i++)
+    for (let j = i + 1; j < letters.length; j++)
+      for (let k = j + 1; k < letters.length; k++) {
+        const [t, a, b] = [letters[i], letters[j], letters[k]]
+        const wide = Math.max(widthOf(t), widthOf(a), widthOf(b))
+        if (Math.abs(centreX(t) - centreX(a)) > wide * 0.6 || Math.abs(centreX(a) - centreX(b)) > wide * 0.6) continue
+        if (!alike(heightOf(t), heightOf(a), 1.6) || !alike(heightOf(a), heightOf(b), 1.6) || !alike(widthOf(t), widthOf(b), 2)) continue
+        const gap1 = a.y0 - t.y1
+        const gap2 = b.y0 - a.y1
+        const tall = Math.max(heightOf(t), heightOf(a), heightOf(b))
+        if (gap1 < -spacing * 0.2 || gap2 < -spacing * 0.2 || gap1 > tall || gap2 > tall || !alike(Math.max(gap1, 1), Math.max(gap2, 1), 3)) continue
+        const found = { x0: Math.min(t.x0, a.x0, b.x0), y0: t.y0, x1: Math.max(t.x1, a.x1, b.x1), y1: b.y1 }
+        if (!best || found.x0 < best.x0) best = found
+      }
+  return best
+}
+
+/**
+ * The time signature: two digits of one size stacked, clearly taller than fret numbers (more than
+ * a line spacing each), or one tall piece where the digits touch (or the sign C). Only its middle
+ * is used: that is the middle of the staff.
+ */
+function findTimeSignatureMiddle(blobs: InkBlob[], spacing: number, after: number): number | null {
+  const digits = blobs.filter((b) => b.x0 >= after && heightOf(b) >= spacing * 1.2 && heightOf(b) <= spacing * 4).sort((a, b) => a.x0 - b.x0)
+  for (const up of digits)
+    for (const low of digits) {
+      if (low === up || low.y0 <= up.y0) continue
+      if (Math.abs(centreX(up) - centreX(low)) > Math.max(widthOf(up), widthOf(low)) * 0.5) continue
+      if (!alike(heightOf(up), heightOf(low), 1.5) || !alike(widthOf(up), widthOf(low), 1.6)) continue
+      const gap = low.y0 - up.y1
+      if (gap < -spacing * 0.15 || gap > spacing * 0.9) continue
+      return (up.y0 + low.y1 + up.y1 + low.y0) / 4
+    }
+  // The digits touching (or C): one tall piece close after the letters, not wider than two spacings.
+  const one = blobs
+    .filter((b) => b.x0 >= after && b.x0 <= after + spacing * 4 && heightOf(b) >= spacing * 1.8 && heightOf(b) <= spacing * 4.5 && widthOf(b) >= spacing * 0.6 && widthOf(b) <= spacing * 2)
+    .sort((a, b) => a.x0 - b.x0)[0]
+  return one ? (one.y0 + one.y1) / 2 : null
+}
+
+/**
+ * A faint or broken line near `y`: the row (within a third of a spacing) with the most ink in runs
+ * of at least a quarter spacing, when that covers at least 40% of the staff's width.
+ */
+function faintLineNear(g: Gray, y: number, spacing: number, x0: number, x1: number): number | null {
+  const left = Math.max(0, Math.round(x0))
+  const right = Math.min(g.width, Math.round(x1))
+  // Short pieces count too: a thin line drawn faintly or scaled down breaks up into dashes.
+  const minRun = Math.max(3, Math.round(spacing * 0.25))
+  let best = -1
+  let bestY = 0
+  for (let yy = Math.round(y - spacing * 0.33); yy <= Math.round(y + spacing * 0.33); yy++) {
+    if (yy < 0 || yy >= g.height) continue
+    let sum = 0
+    let run = 0
+    for (let x = left; x <= right; x++) {
+      if (x < right && g.data[yy * g.width + x] < 215) run++
+      else {
+        if (run >= minRun) sum += run
+        run = 0
+      }
+    }
+    if (sum > best) [best, bestY] = [sum, yy]
+  }
+  return best >= (right - left) * 0.4 ? bestY : null
+}
+
+/**
+ * Corrects a staff's lines with the marks at its start. The TAB letters always lie within the
+ * staff: lines are looked for beyond the outer ones until they are covered. The time signature's
+ * middle is the staff's middle: lines are added on the short side (where a faint line is found) or
+ * dropped from the long side until the staff is even about it. Spacing comes from the lines
+ * themselves, never from the size of the letters or digits. A staff with neither mark is left as it is.
+ */
+function anchorLines<S extends { kind?: 'tab' | 'staff'; lines: number[]; spacing: number; x0: number; x1: number }>(g: Gray, s: S): S {
+  if (s.lines.length < 2) return s
+  const gaps = s.lines.slice(1).map((y, i) => y - s.lines[i])
+  const sp = median(gaps)
+  if (!(sp > 3)) return s
+  const top = s.lines[0]
+  const bottom = s.lines[s.lines.length - 1]
+  const blobs = inkBlobs(g, s.x0 - sp, top - sp * 4, s.x0 + sp * 10, bottom + sp * 4, s.lines, sp)
+  const letters = findTabLetters(blobs.filter((b) => centreX(b) < s.x0 + sp * 5), sp)
+  // The time signature is printed on the staff: a middle outside the lines found is something else.
+  const found = findTimeSignatureMiddle(blobs, sp, letters ? letters.x1 : s.x0 + sp * 0.5)
+  const middle = found !== null && found > top + sp * 0.5 && found < bottom - sp * 0.5 ? found : null
+  if (!letters && middle === null) return s
+  // Lines are only recovered here, not made up: at most two are added.
+  let added = 0
+  let ys = [...s.lines]
+  const near = (y: number) => faintLineNear(g, y, sp, s.x0, s.x1)
+  // The letters lie within the staff: reach them with lines found above or below.
+  if (letters) {
+    while (added < 2 && ys[0] > letters.y0 + sp * 0.3) {
+      const y = near(ys[0] - sp)
+      if (y === null) break
+      ys = [y, ...ys]
+      added++
+    }
+    while (added < 2 && ys[ys.length - 1] < letters.y1 - sp * 0.3) {
+      const y = near(ys[ys.length - 1] + sp)
+      if (y === null) break
+      ys = [...ys, y]
+      added++
+    }
+  }
+  // Beyond the letters, an outer line with much less ink along it than the lines beside the letters
+  // is not a staff line (a row of beams, a line only filled in for a gap): dropped. Real outer
+  // strings of a 7- or 8-string TAB are full lines and stay.
+  if (letters) {
+    const cover = (y: number) => {
+      let most = 0
+      for (let yy = Math.round(y) - 1; yy <= Math.round(y) + 1; yy++) {
+        if (yy < 0 || yy >= g.height) continue
+        let n = 0
+        for (let x = Math.max(0, Math.round(s.x0)); x < Math.min(g.width, Math.round(s.x1)); x++) if (g.data[yy * g.width + x] < 215) n++
+        most = Math.max(most, n / Math.max(1, s.x1 - s.x0))
+      }
+      return most
+    }
+    const inside = ys.filter((y) => y >= letters.y0 - sp * 0.3 && y <= letters.y1 + sp * 0.3)
+    const usual = inside.length ? median(inside.map(cover)) : 0
+    const thin = (y: number) => (y < letters.y0 - sp * 0.3 || y > letters.y1 + sp * 0.3 ? cover(y) < usual * 0.8 : false)
+    while (ys.length > 3 && thin(ys[ys.length - 1])) ys = ys.slice(0, -1)
+    while (ys.length > 3 && thin(ys[0])) ys = ys.slice(1)
+  }
+  // The staff is even about the time signature's middle.
+  if (middle !== null) {
+    for (let k = 0; k < 8; k++) {
+      const off = (ys[0] + ys[ys.length - 1]) / 2 - middle
+      if (Math.abs(off) <= sp * 0.3) break
+      const low = off > 0 // more of the staff below the middle than above
+      const extra = added < 2 ? (low ? near(ys[0] - sp) : near(ys[ys.length - 1] + sp)) : null
+      if (extra !== null && Math.abs((low ? (extra + ys[ys.length - 1]) / 2 : (ys[0] + extra) / 2) - middle) < Math.abs(off)) {
+        ys = low ? [extra, ...ys] : [...ys, extra]
+        added++
+        continue
+      }
+      if (ys.length <= 3) break
+      // Never drop a line the letters need.
+      const next = low ? ys.slice(0, -1) : ys.slice(1)
+      if (letters && (next[0] > letters.y0 + sp * 0.3 || next[next.length - 1] < letters.y1 - sp * 0.3)) break
+      ys = next
+    }
+  }
+  // The letters say it is TAB (five lines found are then a TAB that lost one, not a staff).
+  const kind = s.kind ?? (letters ? ('tab' as const) : undefined)
+  if (kind === s.kind && ys.length === s.lines.length && ys.every((y, i) => y === s.lines[i])) return s
+  return { ...s, ...(kind ? { kind } : {}), lines: ys, spacing: (ys[ys.length - 1] - ys[0]) / (ys.length - 1) }
+}
+
 /**
  * Finds the TAB and staves on the page. With `strokes` (highlighter marks by the user), only the
  * staves they touch are taken, each as the kind marked; `strings` (0 = not known) is the number of
@@ -1102,7 +1338,8 @@ export function strokeStaves(g: Gray, strokes: MarkedStroke[], strings = 0): Mar
 export function detectTab(input: Gray, opts: { strokes?: MarkedStroke[]; strings?: number } = {}): Detection {
   const g = enhanceContrast(input)
   const marked = opts.strokes?.length ? strokeStaves(g, opts.strokes, opts.strings ?? 0) : null
-  const groups: { kind?: 'tab' | 'staff'; lines: number[]; spacing: number; x0: number; x1: number }[] = marked ?? groupStaves(findLines(g))
+  // The TAB letters and the time signature at the start of a line correct its lines (see anchorLines).
+  const groups: { kind?: 'tab' | 'staff'; lines: number[]; spacing: number; x0: number; x1: number }[] = (marked ?? groupStaves(findLines(g))).map((s) => anchorLines(g, s))
   const narrow = Math.min(...groups.map((s) => s.spacing))
   const mixed = groups.some((s) => s.spacing > narrow * 1.2)
   // Marked regions say what they are; otherwise, with both kinds present, TAB lines are the wider
@@ -1114,7 +1351,8 @@ export function detectTab(input: Gray, opts: { strokes?: MarkedStroke[]; strings
   const most = tabCounts.length ? Math.max(...tabCounts) : 0
   // Marked TAB stands alone, with no other TAB to compare: the string count when it is known, and
   // five lines are taken as a six-line TAB that lost one (a 5-string TAB needs the count set).
-  const usual = marked ? opts.strings || (most === 5 ? 6 : most) : most
+  // (The same when the TAB letters showed a staff is TAB.)
+  const usual = marked || groups.some((s) => s.kind === 'tab') ? opts.strings || (most === 5 ? 6 : most) : most
   for (const s of groups) {
     if (!isTab(s)) continue
     while (s.lines.length < usual) {
