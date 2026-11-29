@@ -1058,3 +1058,8 @@ dialog.modal { border: 0; border-radius: 28px; background: var(--bg); box-shadow
 }
 .placing-bar .btn { min-height: 34px; color: var(--text); background: var(--bg); }
 @media print { .placing-bar { display: none !important; } }
+/* Recognition: areas covered before reading (painted white), drawn by dragging */
+.mask-wrap { cursor: crosshair; }
+.mask-rect { position: absolute; background: rgb(255 255 255 / 0.82); border: 2px dashed var(--danger); border-radius: 2px; }
+.mask-rect.draft { background: rgb(255 255 255 / 0.5); pointer-events: none; }
+.mask-remove { position: absolute; top: -12px; right: -12px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: var(--danger); color: #fff; font-size: 16px; line-height: 26px; cursor: pointer; }

@@ -215,6 +215,19 @@ const en: Shape<typeof zhTW> = {
     splitSystemsHint: 'Cuts each image into one image per line of music, so small digits are easier to read',
     splitDone: 'Split into {{count}} images',
     splitNone: 'No separate lines of music found',
+    mask: {
+      cropMode: 'Crop', maskMode: 'Cover', clear: 'Clear all covers', remove: 'Remove this cover', count: '{{count}} covered',
+      hint: 'Drag on the image to box the parts not to recognize (chord diagrams, watermarks, TAB fills …). Boxed parts are painted white, so neither the app nor the AI sees them. Tap × to remove one.',
+    },
+    note: {
+      label: 'Note for the AI (this image)', has: 'Note',
+      placeholder: 'For example: this song is in 6/8; measure 3 has a triplet; Capo 2; skip the intro. The note comes before everything else.',
+    },
+    skipDetect: {
+      label: 'Skip detection: give the whole image to the AI', short: 'No detection',
+      hint: 'For when the detection preview is badly wrong: no red boxes, the AI reads the whole image itself (covers, crop and note still apply).',
+      previewNote: 'This image is set to skip detection: the result below is not used when recognizing.',
+    },
     detect: {
       staffSummary: 'Found {{staves}} staves and {{measures}} measures (red lines are bar lines).',
       toggle: 'Detection preview',

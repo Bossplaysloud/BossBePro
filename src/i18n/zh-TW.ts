@@ -211,6 +211,19 @@ const zhTW = {
     splitSystemsHint: '把每張圖按一行一行的譜切成多張，字比較大、辨識比較準',
     splitDone: '已切成 {{count}} 張',
     splitNone: '找不到可以切開的譜行',
+    mask: {
+      cropMode: '裁切', maskMode: '遮蓋', clear: '清除全部遮蓋', remove: '移除這個遮蓋', count: '遮蓋 {{count}} 處',
+      hint: '在圖上拖曳，框出不要辨識的地方（和弦圖、浮水印、過門 TAB…）。框起來的地方會塗白，程式偵測和 AI 都看不到。點 × 移除。',
+    },
+    note: {
+      label: '給 AI 的備註（這張圖）', has: '有備註',
+      placeholder: '例如：這首是 6/8；第 3 小節有三連音；Capo 2；前奏不用辨識。備註會優先於其他判斷。',
+    },
+    skipDetect: {
+      label: '不用自動偵測，整張直接交給 AI', short: '不用自動偵測',
+      hint: '偵測預覽錯得很多時使用：不畫紅框，讓 AI 自己看整張圖（遮蓋、裁切和備註仍然有效）。',
+      previewNote: '這張圖已設定「不用自動偵測」，辨識時不會用到下面的偵測結果。',
+    },
     detect: {
       staffSummary: '找到 {{staves}} 行五線譜、{{measures}} 個小節（紅線是小節線）。',
       toggle: '偵測預覽',

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { applyExpected, continuationHint, mergeRecognitions } from '../ai/merge'
+import { pickFiles } from '../lib/pickFiles'
 import { fuseMeasured, measuredMeasures } from '../ai/measuredStaff'
 import { buildStaffPrompt, markStaffImage, mergeStaffAnswers, STAFF_SCHEMA, staffGroups, staffLayout, staffToRecognition, subStaffLayout, type StaffAnswer } from '../ai/markedStaff'
 import { buildMarkedPrompt, layoutFromDetection, MARKED_SCHEMA, markedToRecognition, markImage, mergeMarkedAnswers, subLayout, systemGroups, type MarkedAnswer } from '../ai/markedTab'
@@ -11,6 +12,7 @@ import { buildPrompt, type Recognition } from '../ai/schema'
 import { toImportedSheet, type ImportedSheet } from '../ai/toContent'
 import { ChartPreview } from '../components/ChordChartWorkspace'
 import { CropBox } from '../components/CropBox'
+import { MaskBox } from '../components/MaskBox'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { JianpuView } from '../components/Jianpu'
@@ -43,7 +45,29 @@ interface PageItem {
   source: HTMLCanvasElement
   rotation: Rotation
   crop: CropRect
+  /** Areas painted white before anything reads the image (chord diagrams, watermarks …); same frame as `crop`. */
+  masks: CropRect[]
+  /** The user's note for the AI about this image. */
+  note: string
+  /** Skip the app's own detection: the whole image goes to the AI with the general prompt. */
+  skipDetect: boolean
 }
+
+/** The rotated image with its masked areas painted white. */
+function masked(src: HTMLCanvasElement, masks: CropRect[]): HTMLCanvasElement {
+  if (!masks.length) return src
+  const out = document.createElement('canvas')
+  out.width = src.width
+  out.height = src.height
+  const ctx = out.getContext('2d')!
+  ctx.drawImage(src, 0, 0)
+  ctx.fillStyle = '#fff'
+  for (const m of masks) ctx.fillRect(m.x * src.width, m.y * src.height, m.w * src.width, m.h * src.height)
+  return out
+}
+
+/** What is read from a page: rotated, masked, cropped and scaled. */
+const prepared = (p: PageItem) => cropAndScale(masked(rotate(p.source, p.rotation), p.masks), p.crop)
 
 /** A horizontal band of a canvas, enlarged so the music is easy to read (at most 2400 px wide, 3×). */
 function cropBand(src: HTMLCanvasElement, y0: number, y1: number) {
@@ -84,7 +108,7 @@ function cropStaff(src: HTMLCanvasElement, g: { x0: number; y0: number; x1: numb
 
 /** Small preview of the rotated, cropped image. */
 function thumbnail(p: PageItem) {
-  const c = cropAndScale(rotate(p.source, p.rotation), p.crop)
+  const c = prepared(p)
   const scale = Math.min(1, 320 / Math.max(c.width, c.height))
   const out = document.createElement('canvas')
   out.width = Math.round(c.width * scale)
@@ -115,9 +139,13 @@ export function RecognizePage() {
   const thumbs = useMemo(() => new Map(pages.map((p) => [p.id, thumbnail(p)])), [pages])
   const editingPage = pages.find((p) => p.id === editing) ?? null
   const working = useMemo(() => (editingPage ? rotate(editingPage.source, editingPage.rotation) : null), [editingPage])
+  // The crop box shows the masked areas already painted white.
+  const workingMasked = useMemo(() => (working && editingPage ? masked(working, editingPage.masks) : null), [working, editingPage])
+  // Editing an image: drag a crop box, or draw areas to leave out.
+  const [editMode, setEditMode] = useState<'crop' | 'mask'>('crop')
 
   const addCanvas = (source: HTMLCanvasElement) => {
-    setPages((ps) => [...ps, { id: newId(), source, rotation: 0, crop: FULL }])
+    setPages((ps) => [...ps, { id: newId(), source, rotation: 0, crop: FULL, masks: [], note: '', skipDetect: false }])
     setResults([]) // the image set changed: recognize again
   }
   const updatePage = (id: string, patch: Partial<PageItem>) => {
@@ -173,15 +201,7 @@ export function RecognizePage() {
     return () => window.removeEventListener('paste', onPaste)
   })
 
-  const pick = (capture: boolean) => {
-    const input = document.createElement('input')
-    input.type = 'file'
-    input.accept = capture ? 'image/*' : 'image/*,application/pdf'
-    input.multiple = !capture
-    if (capture) input.setAttribute('capture', 'environment')
-    input.onchange = () => input.files?.length && void load([...input.files])
-    input.click()
-  }
+  const pick = (capture: boolean) => pickFiles({ accept: capture ? 'image/*' : 'image/*,application/pdf', multiple: !capture, capture }, (files) => void load(files))
 
   const showPdfPage = async (page: number) => {
     if (!pdf) return
@@ -216,7 +236,7 @@ export function RecognizePage() {
   const splitSystems = () => {
     let added = 0
     const next = pages.flatMap((p) => {
-      const ranges = findSystems(cropAndScale(rotate(p.source, p.rotation), p.crop))
+      const ranges = findSystems(prepared(p))
       if (ranges.length < 2) return [p]
       added += ranges.length - 1
       return ranges.map(([a, b]) => ({ ...p, id: newId(), crop: { ...p.crop, y: p.crop.y + p.crop.h * a, h: p.crop.h * (b - a) } }))
@@ -230,7 +250,7 @@ export function RecognizePage() {
   useEffect(() => setDetected(null), [editing])
 
   const showDetection = (p: PageItem) => {
-    const canvas = deskewCanvas(cropAndScale(rotate(p.source, p.rotation), p.crop))
+    const canvas = deskewCanvas(prepared(p))
     const d = detectCanvas(canvas)
     const tabs = d.staves.filter((x) => x.kind === 'tab')
     setDetected({
@@ -257,12 +277,16 @@ export function RecognizePage() {
         setProgress({ index: i, total: pages.length, elapsed: Math.round((Date.now() - started) / 1000) })
         const page = pages[i]
         // A tilted scan or photo is levelled first (no change when it is already level).
-        const canvas = deskewCanvas(cropAndScale(rotate(page.source, page.rotation), page.crop))
+        const canvas = deskewCanvas(prepared(page))
         const blob = await canvasToJpeg(canvas)
         const language = i18n.language === 'zh-TW' ? 'zh-TW' : 'en'
-        const context = pages.length > 1 ? continuationHint(done.map((d) => d.recognition), i, pages.length) : undefined
+        const continuation = pages.length > 1 ? continuationHint(done.map((d) => d.recognition), i, pages.length) : undefined
+        // The user's note for this image goes to every prompt below, ahead of their own rules.
+        const note = page.note.trim() ? `Notes from the user about this image. Follow them; where they differ from anything else in these instructions (including the marks on the image), the user's notes win:\n${page.note.trim()}` : ''
+        const context = [continuation, note].filter(Boolean).join('\n') || undefined
         // TAB: the app finds the lines, columns and numbers itself; the AI only reads the marked boxes and the rhythm.
-        const detection = expected === 'auto' || expected === 'tab' || expected === 'staff' ? detectCanvas(canvas) : null
+        // "Skip detection": the whole image goes to the AI with the general prompt, without the app's marks.
+        const detection = !page.skipDetect && (expected === 'auto' || expected === 'tab' || expected === 'staff') ? detectCanvas(canvas) : null
         const layout = detection && expected !== 'staff' ? layoutFromDetection(detection) : null
         // Standard notation without TAB: the app finds staves and measures; the AI copies what is printed.
         // (Not when the user picked TAB: a TAB whose lines were not found must not turn into staff notation.)
@@ -389,6 +413,11 @@ export function RecognizePage() {
                   <div key={p.id} className={`page-item${results.some((r) => r.pageId === p.id) ? ' done' : ''}`}>
                     <span className="page-no">{i + 1}</span>
                     <img src={thumbs.get(p.id)} alt="" onClick={() => (setEditing(p.id), setStage('crop'))} />
+                    {(p.masks.length > 0 || p.note.trim() !== '' || p.skipDetect) && (
+                      <span className="small muted">
+                        {[p.masks.length > 0 && t('ai.mask.count', { count: p.masks.length }), p.note.trim() && t('ai.note.has'), p.skipDetect && t('ai.skipDetect.short')].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
                     <div className="page-actions">
                       <button className="btn btn-icon" onClick={() => (setEditing(p.id), setStage('crop'))} aria-label={t('ai.editImage')} title={t('ai.editImage')}><Icon name="edit" /></button>
                       <button className="btn btn-icon" disabled={i === 0} onClick={() => move(p.id, -1)} aria-label={t('ai.moveUp')} title={t('ai.moveUp')}><Icon name="prev" /></button>
@@ -443,22 +472,53 @@ export function RecognizePage() {
             <strong>{t('ai.imageN', { n: pages.indexOf(editingPage) + 1 })}</strong>
             <span className="small muted">{t('ai.cropHint')}</span>
             <span className="spacer" />
-            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 270) % 360) as Rotation, crop: FULL })}>⟲ {t('ai.rotate')}</button>
-            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 90) % 360) as Rotation, crop: FULL })}>⟳ {t('ai.rotate')}</button>
+            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 270) % 360) as Rotation, crop: FULL, masks: [] })}>⟲ {t('ai.rotate')}</button>
+            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 90) % 360) as Rotation, crop: FULL, masks: [] })}>⟳ {t('ai.rotate')}</button>
             <button className="btn" onClick={() => updatePage(editingPage.id, { crop: FULL })}>{t('ai.fullImage')}</button>
             <button className="btn" aria-pressed={!!detected} onClick={() => (detected ? setDetected(null) : showDetection(editingPage))}>{t('ai.detect.toggle')}</button>
           </div>
+          {!detected && (
+            <div className="row">
+              <div className="segmented" role="group">
+                <button aria-pressed={editMode === 'crop'} onClick={() => setEditMode('crop')}>{t('ai.mask.cropMode')}</button>
+                <button aria-pressed={editMode === 'mask'} onClick={() => setEditMode('mask')}>
+                  {t('ai.mask.maskMode')}{editingPage.masks.length ? `（${editingPage.masks.length}）` : ''}
+                </button>
+              </div>
+              {editMode === 'mask' && editingPage.masks.length > 0 && (
+                <button className="btn" onClick={() => updatePage(editingPage.id, { masks: [] })}>{t('ai.mask.clear')}</button>
+              )}
+            </div>
+          )}
           {detected ? (
             <>
               <p className="small" style={{ margin: 0 }}>{detected.tabs ? t('ai.detect.summary', detected) : detected.staves ? t('ai.detect.staffSummary', detected) : t('ai.detect.none')}</p>
+              {editingPage.skipDetect && <p className="small warn" style={{ margin: 0 }}>{t('ai.skipDetect.previewNote')}</p>}
               <img className="pdf-preview" src={detected.url} alt="" />
             </>
+          ) : editMode === 'mask' ? (
+            <>
+              <p className="small muted" style={{ margin: 0 }}>{t('ai.mask.hint')}</p>
+              <MaskBox source={working} masks={editingPage.masks} onChange={(masks) => updatePage(editingPage.id, { masks })} />
+            </>
           ) : (
-            <CropBox source={working} crop={editingPage.crop} onChange={(crop) => updatePage(editingPage.id, { crop })} />
+            <CropBox source={workingMasked ?? working} crop={editingPage.crop} onChange={(crop) => updatePage(editingPage.id, { crop })} />
           )}
+          <label className="field">
+            <span>{t('ai.note.label')}</span>
+            <textarea className="input" rows={3} placeholder={t('ai.note.placeholder')} value={editingPage.note} onChange={(e) => updatePage(editingPage.id, { note: e.target.value })} />
+          </label>
+          <label className="choice">
+            <input type="checkbox" checked={editingPage.skipDetect} onChange={(e) => updatePage(editingPage.id, { skipDetect: e.target.checked })} />
+            <span style={{ flex: 1 }}>
+              <strong>{t('ai.skipDetect.label')}</strong>
+              <br />
+              <span className="small muted">{t('ai.skipDetect.hint')}</span>
+            </span>
+          </label>
           <div className="row">
             <span className="spacer" />
-            <button className="btn btn-primary" onClick={() => (setEditing(null), setDetected(null), setStage('pick'))}>{t('ai.done')}</button>
+            <button className="btn btn-primary" onClick={() => (setEditing(null), setDetected(null), setEditMode('crop'), setStage('pick'))}>{t('ai.done')}</button>
           </div>
         </div>
       )}

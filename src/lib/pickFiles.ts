@@ -1,11 +1,31 @@
-/** Opens the file picker for images and PDFs (several at once). */
-export function pickSheetFiles(onFiles: (files: File[]) => void) {
+/**
+ * Opens the file picker (or, with `capture`, the camera). The input is kept in the page until a
+ * choice is made: an input that is not in the page can be thrown away while the picker is open,
+ * and the chosen files are then lost (most often on iPhone, right after leaving a heavy page).
+ */
+export function pickFiles(opts: { accept: string; multiple: boolean; capture?: boolean }, onFiles: (files: File[]) => void) {
+  // Only one picker is open at a time: inputs left behind by a cancel that sent no event go now.
+  document.querySelectorAll('input[data-file-picker]').forEach((el) => el.remove())
   const input = document.createElement('input')
   input.type = 'file'
-  input.accept = 'image/*,application/pdf'
-  input.multiple = true
-  input.onchange = () => input.files?.length && onFiles([...input.files])
+  input.accept = opts.accept
+  input.multiple = opts.multiple
+  if (opts.capture) input.setAttribute('capture', 'environment')
+  input.dataset.filePicker = ''
+  input.style.display = 'none'
+  document.body.append(input)
+  input.onchange = () => {
+    const files = [...(input.files ?? [])]
+    input.remove()
+    if (files.length) onFiles(files)
+  }
+  input.oncancel = () => input.remove()
   input.click()
+}
+
+/** Opens the file picker for images and PDFs (several at once). */
+export function pickSheetFiles(onFiles: (files: File[]) => void) {
+  pickFiles({ accept: 'image/*,application/pdf', multiple: true }, onFiles)
 }
 
 /** iPhone and iPad (iPads report themselves as a Mac with a touch screen). */
