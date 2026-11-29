@@ -1063,3 +1063,9 @@ dialog.modal { border: 0; border-radius: 28px; background: var(--bg); box-shadow
 .mask-rect { position: absolute; background: rgb(255 255 255 / 0.82); border: 2px dashed var(--danger); border-radius: 2px; }
 .mask-rect.draft { background: rgb(255 255 255 / 0.5); pointer-events: none; }
 .mask-remove { position: absolute; top: -12px; right: -12px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: var(--danger); color: #fff; font-size: 16px; line-height: 26px; cursor: pointer; }
+/* Highlighter: strokes drawn over lines of TAB (yellow) or staff (green), and the lines they picked out */
+.brush-wrap { cursor: crosshair; }
+.brush-wrap svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.brush-row { position: absolute; pointer-events: none; border-radius: 3px; }
+.brush-row.tab { background: rgb(255 214 0 / 0.32); box-shadow: inset 0 0 0 2px #f2b705; }
+.brush-row.staff { background: rgb(67 160 71 / 0.22); box-shadow: inset 0 0 0 2px #43a047; }

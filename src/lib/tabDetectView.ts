@@ -1,7 +1,7 @@
 // Runs the TAB detector on a canvas (enlarging small screenshots first) and draws what it found.
 
 import { trebleStepName } from './noteHeads'
-import { detectTab, enhanceContrast, estimateSkew, toGray, type Detection } from './tabDetect'
+import { detectTab, enhanceContrast, estimateSkew, strokeStaves, toGray, type Detection, type MarkedStroke } from './tabDetect'
 
 /** TAB lines closer than this (px) are enlarged before detecting: digits need some pixels. */
 const MIN_SPACING = 22
@@ -18,10 +18,45 @@ function scaled(src: HTMLCanvasElement, factor: number) {
   return c
 }
 
-function run(canvas: HTMLCanvasElement): Detection {
+/** A highlighter stroke in fractions (0–1) of the image, so it fits the image at any scale. */
+export interface Stroke {
+  kind: 'tab' | 'staff'
+  points: { x: number; y: number }[]
+}
+
+/** What the user marked on the page, for the detector. */
+export interface DetectHints {
+  strokes?: Stroke[]
+  /** TAB lines to keep in a marked TAB (0 = not known). */
+  strings?: number
+}
+
+const inPixels = (strokes: Stroke[] | undefined, w: number, h: number): MarkedStroke[] | undefined =>
+  strokes?.map((s) => ({ kind: s.kind, points: s.points.map((p) => ({ x: p.x * w, y: p.y * h })) }))
+
+function grayOf(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  return detectTab(toGray(data, canvas.width, canvas.height))
+  return toGray(data, canvas.width, canvas.height)
+}
+
+function run(canvas: HTMLCanvasElement, hints: DetectHints = {}): Detection {
+  return detectTab(grayOf(canvas), { strokes: inPixels(hints.strokes, canvas.width, canvas.height), strings: hints.strings })
+}
+
+/**
+ * The lines of TAB / staff the strokes pick out, as bands in fractions of the image: quick (only
+ * the lines are looked for), for colouring them while the user marks.
+ */
+export function markedRows(src: HTMLCanvasElement, hints: DetectHints): { kind: 'tab' | 'staff'; x: number; y: number; w: number; h: number; lines: number }[] {
+  if (!hints.strokes?.length) return []
+  const c = scaled(src, Math.min(1, 1600 / Math.max(src.width, src.height)))
+  const staves = strokeStaves(enhanceContrast(grayOf(c)), inPixels(hints.strokes, c.width, c.height)!, hints.strings)
+  return staves.map((s) => {
+    const top = s.lines[0] - s.spacing * 0.5
+    const bottom = s.lines[s.lines.length - 1] + s.spacing * 0.5
+    return { kind: s.kind, x: s.x0 / c.width, y: top / c.height, w: (s.x1 - s.x0) / c.width, h: (bottom - top) / c.height, lines: s.lines.length }
+  })
 }
 
 /**
@@ -29,10 +64,15 @@ function run(canvas: HTMLCanvasElement): Detection {
  * more than a quarter of a degree. Returns the same canvas when it is already level.
  */
 export function deskewCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
+  return deskewWithAngle(src).canvas
+}
+
+/** As `deskewCanvas`, also giving the angle turned (degrees, 0 when left as it was). */
+export function deskewWithAngle(src: HTMLCanvasElement): { canvas: HTMLCanvasElement; angle: number } {
   const small = scaled(src, Math.min(1, 900 / src.width))
   const { data } = small.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, small.width, small.height)
   const angle = estimateSkew(toGray(data, small.width, small.height))
-  if (Math.abs(angle) < 0.25) return src
+  if (Math.abs(angle) < 0.25) return { canvas: src, angle: 0 }
   const out = document.createElement('canvas')
   out.width = src.width
   out.height = src.height
@@ -42,12 +82,27 @@ export function deskewCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   ctx.translate(out.width / 2, out.height / 2)
   ctx.rotate((angle * Math.PI) / 180) // the measured angle is the correction
   ctx.drawImage(src, -src.width / 2, -src.height / 2)
-  return out
+  return { canvas: out, angle }
 }
 
-/** Detection in the canvas's own pixel coordinates. */
-export function detectCanvas(src: HTMLCanvasElement): Detection {
-  const first = run(scaled(src, Math.min(1, 2400 / Math.max(src.width, src.height))))
+/** A stroke on the image after the image was turned by `angle` degrees about its centre (as `deskewWithAngle` does). */
+export function turnStroke(s: Stroke, angle: number, width: number, height: number): Stroke {
+  if (!angle) return s
+  const t = (angle * Math.PI) / 180
+  const [cx, cy] = [width / 2, height / 2]
+  return {
+    kind: s.kind,
+    points: s.points.map((p) => {
+      const dx = p.x * width - cx
+      const dy = p.y * height - cy
+      return { x: (cx + dx * Math.cos(t) - dy * Math.sin(t)) / width, y: (cy + dx * Math.sin(t) + dy * Math.cos(t)) / height }
+    }),
+  }
+}
+
+/** Detection in the canvas's own pixel coordinates; `hints` are what the user marked on it. */
+export function detectCanvas(src: HTMLCanvasElement, hints: DetectHints = {}): Detection {
+  const first = run(scaled(src, Math.min(1, 2400 / Math.max(src.width, src.height))), hints)
   const shrink = Math.min(1, 2400 / Math.max(src.width, src.height))
   const tabs = first.staves.filter((s) => s.kind === 'tab')
   // Only TAB needs enlarging (its digits); staves are found best at the scan's own size.
@@ -55,7 +110,7 @@ export function detectCanvas(src: HTMLCanvasElement): Detection {
   // Small print: run again on an enlarged copy (no larger than about 6000 px).
   const grow = spacing && spacing < MIN_SPACING ? Math.min(4, MIN_SPACING / spacing, 6000 / Math.max(src.width, src.height) / shrink) : 1
   const factor = shrink * grow
-  const d = grow > 1.2 ? run(scaled(src, factor)) : first
+  const d = grow > 1.2 ? run(scaled(src, factor), hints) : first
   if (factor === 1) return d
   const k = 1 / factor
   const box = (b: { x0: number; y0: number; x1: number; y1: number }) => ({ x0: b.x0 * k, y0: b.y0 * k, x1: b.x1 * k, y1: b.y1 * k })

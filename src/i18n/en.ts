@@ -219,6 +219,12 @@ const en: Shape<typeof zhTW> = {
       cropMode: 'Crop', maskMode: 'Cover', clear: 'Clear all covers', remove: 'Remove this cover', count: '{{count}} covered',
       hint: 'Drag on the image to box the parts not to recognize (chord diagrams, watermarks, TAB fills …). Boxed parts are painted white, so neither the app nor the AI sees them. Tap × to remove one.',
     },
+    mark: {
+      tabMode: 'Mark TAB', staffMode: 'Mark staff', undo: 'Undo last stroke', clear: 'Clear all marks', marked: 'Highlighted',
+      tabHint: 'Draw over TAB with the highlighter: along one line, a tap, or straight down through several lines. The lines touched turn yellow, and only coloured lines are read; it need not be exact.',
+      staffHint: 'Draw over standard notation the same way (touched lines turn green). Mark the staff printed above a TAB too, so its rhythm can be read. A line touched by both is what was drawn last.',
+      found: '{{tab}} TAB and {{staff}} staff lines marked.', none: 'No line of music touched yet; try drawing over the lines.', start: 'Nothing marked: without marks the app judges the whole image itself.',
+    },
     note: {
       label: 'Note for the AI (this image)', has: 'Note',
       placeholder: 'For example: this song is in 6/8; measure 3 has a triplet; Capo 2; skip the intro. The note comes before everything else.',

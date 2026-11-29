@@ -989,17 +989,129 @@ function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, 
   return merged
 }
 
-export function detectTab(input: Gray): Detection {
+/** A highlighter stroke the user drew over one or more lines of TAB or staff (pixels of the image read). */
+export interface MarkedStroke {
+  kind: 'tab' | 'staff'
+  points: { x: number; y: number }[]
+}
+
+/** A staff picked out by the user's strokes: its kind, lines (top first) and extent. */
+export interface MarkedStaff {
+  kind: 'tab' | 'staff'
+  lines: number[]
+  spacing: number
+  x0: number
+  x1: number
+}
+
+function cropGray(g: Gray, x0: number, y0: number, x1: number, y1: number): Gray {
+  const width = x1 - x0
+  const height = y1 - y0
+  const data = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++) data.set(g.data.subarray((y0 + y) * g.width + x0, (y0 + y) * g.width + x1), y * width)
+  return { width, height, data }
+}
+
+/**
+ * Of the lines grouped as one staff, keeps those that look like its other lines: lines at either
+ * end that are much thicker or much shorter (a row of beams under the TAB), or that were only
+ * filled in for a gap, are dropped. With a known line count, the best-looking run of that many is kept.
+ */
+function trimToLookAlike(ys: number[], lines: Line[], want: number): number[] {
+  const info = ys.map((y) => {
+    const real = lines.find((l) => Math.abs(l.y - y) <= 1)
+    return { y, thickness: real?.thickness ?? 0, span: real ? real.x1 - real.x0 : 0, filled: !real }
+  })
+  const realOnes = info.filter((l) => !l.filled)
+  const thick = median(realOnes.map((l) => l.thickness))
+  const span = median(realOnes.map((l) => l.span))
+  const odd = (l: (typeof info)[number]) => l.filled || l.span < span * 0.8 || l.thickness > thick * 1.6
+  let kept = info
+  const least = want || 4
+  while (kept.length > least && (odd(kept[0]) || odd(kept[kept.length - 1]))) kept = odd(kept[kept.length - 1]) ? kept.slice(0, -1) : kept.slice(1)
+  if (want && kept.length > want) {
+    let best = 0
+    let bestScore = -Infinity
+    for (let i = 0; i + want <= kept.length; i++) {
+      const run = kept.slice(i, i + want)
+      const score = -run.filter(odd).length * 1e6 + run.reduce((t, l) => t + l.span, 0)
+      if (score > bestScore) [best, bestScore] = [i, score]
+    }
+    kept = kept.slice(best, best + want)
+  }
+  return kept.map((l) => l.y)
+}
+
+/**
+ * The staves the user's strokes touch, each of the kind of the last stroke that touches it. Lines
+ * are looked for in a band around each stroke (a few staff heights above and below, from the
+ * page's own line spacing), so a stroke need not be drawn exactly; lines that do not look like the
+ * others are trimmed off (see `trimToLookAlike`), and a TAB keeps `strings` lines when that is known.
+ */
+export function strokeStaves(g: Gray, strokes: MarkedStroke[], strings = 0): MarkedStaff[] {
+  if (!strokes.length) return []
+  const spacings = commonSpacings(findLines(g))
+  // Margin around a stroke: a staff and the rhythm or tuplet marks around it.
+  const margin = Math.round(spacings.length ? Math.max(...spacings) * 7 : g.height * 0.06)
+  const found: (MarkedStaff & { order: number })[] = []
+  // A quick swipe reports few points: the stroke is followed between them too, every few pixels.
+  const along = (pts: { x: number; y: number }[]) =>
+    pts.flatMap((p, i) => {
+      const next = pts[i + 1]
+      if (!next) return [p]
+      const n = Math.max(1, Math.ceil(Math.hypot(next.x - p.x, next.y - p.y) / 3))
+      return Array.from({ length: n }, (_, k) => ({ x: p.x + ((next.x - p.x) * k) / n, y: p.y + ((next.y - p.y) * k) / n }))
+    })
+  strokes.forEach((given, order) => {
+    if (!given.points.length) return
+    const st = { kind: given.kind, points: along(given.points) }
+    const ys = st.points.map((p) => p.y)
+    const y0 = Math.max(0, Math.floor(Math.min(...ys) - margin))
+    const y1 = Math.min(g.height, Math.ceil(Math.max(...ys) + margin))
+    if (y1 - y0 < 10) return
+    // The band spans the full width: a stroke straight down the page meets whole lines.
+    const lines = findLines(cropGray(g, 0, y0, g.width, y1))
+    for (const group of groupStaves(lines)) {
+      const top = group.lines[0]
+      const bottom = group.lines[group.lines.length - 1]
+      const pad = group.spacing * 0.6
+      const touched = st.points.some((p) => p.y - y0 >= top - pad && p.y - y0 <= bottom + pad && p.x >= group.x0 - group.spacing && p.x <= group.x1 + group.spacing)
+      if (!touched) continue
+      const kept = trimToLookAlike(group.lines, lines, st.kind === 'staff' ? 5 : strings)
+      if (kept.length < 2) continue
+      const staff = { kind: st.kind, lines: kept.map((y) => y + y0), spacing: (kept[kept.length - 1] - kept[0]) / (kept.length - 1), x0: group.x0, x1: group.x1, order }
+      // The same staff met again (bands overlap): the later stroke decides its kind.
+      const same = found.findIndex((f) => Math.abs(f.lines[0] - staff.lines[0]) < staff.spacing * 1.5 && Math.min(f.x1, staff.x1) > Math.max(f.x0, staff.x0))
+      if (same < 0) found.push(staff)
+      else if (found[same].order <= order) found[same] = staff
+    }
+  })
+  return found.sort((a, b) => a.lines[0] - b.lines[0]).map(({ order: _o, ...staff }) => (void _o, staff))
+}
+
+/**
+ * Finds the TAB and staves on the page. With `strokes` (highlighter marks by the user), only the
+ * staves they touch are taken, each as the kind marked; `strings` (0 = not known) is the number of
+ * TAB lines to keep.
+ */
+export function detectTab(input: Gray, opts: { strokes?: MarkedStroke[]; strings?: number } = {}): Detection {
   const g = enhanceContrast(input)
-  const groups = groupStaves(findLines(g))
+  const marked = opts.strokes?.length ? strokeStaves(g, opts.strokes, opts.strings ?? 0) : null
+  const groups: { kind?: 'tab' | 'staff'; lines: number[]; spacing: number; x0: number; x1: number }[] = marked ?? groupStaves(findLines(g))
   const narrow = Math.min(...groups.map((s) => s.spacing))
   const mixed = groups.some((s) => s.spacing > narrow * 1.2)
+  // Marked regions say what they are; otherwise, with both kinds present, TAB lines are the wider
+  // spaced ones, and alone, 5 lines is a staff.
+  const isTab = (s: (typeof groups)[number]) => (s.kind ? s.kind === 'tab' : mixed ? s.spacing > narrow * 1.2 : s.lines.length !== 5)
   // A TAB with fewer lines than the others lost its top or bottom line. Bar lines run exactly from
   // the top line to the bottom one, so the side that keeps them is the right one.
-  const tabCounts = groups.filter((s) => (mixed ? s.spacing > narrow * 1.2 : s.lines.length !== 5)).map((s) => s.lines.length)
-  const usual = tabCounts.length ? Math.max(...tabCounts) : 0
+  const tabCounts = groups.filter(isTab).map((s) => s.lines.length)
+  const most = tabCounts.length ? Math.max(...tabCounts) : 0
+  // Marked TAB stands alone, with no other TAB to compare: the string count when it is known, and
+  // five lines are taken as a six-line TAB that lost one (a 5-string TAB needs the count set).
+  const usual = marked ? opts.strings || (most === 5 ? 6 : most) : most
   for (const s of groups) {
-    if (!(mixed ? s.spacing > narrow * 1.2 : s.lines.length !== 5)) continue
+    if (!isTab(s)) continue
     while (s.lines.length < usual) {
       const above = s.lines[0] - s.spacing
       const below = s.lines[s.lines.length - 1] + s.spacing
@@ -1012,8 +1124,7 @@ export function detectTab(input: Gray): Detection {
   }
   const relaxedBars = new Map<Staff, number[]>()
   const staves: Staff[] = groups.map((s) => {
-    // With both kinds present, TAB lines are the wider spaced ones; alone, 5 lines is a staff.
-    const kind = mixed ? (s.spacing > narrow * 1.2 ? 'tab' : 'staff') : s.lines.length === 5 ? 'staff' : 'tab'
+    const kind = isTab(s) ? 'tab' : 'staff'
     const staff: Staff = { kind, lines: s.lines, spacing: s.spacing, x0: s.x0, x1: s.x1, barLines: [], numbers: [], columns: [] }
     if (kind !== 'tab') {
       const others = groups.flatMap((o) => (o === s ? [] : [o.lines[0], o.lines[o.lines.length - 1]]))
