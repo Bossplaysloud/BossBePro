@@ -1177,7 +1177,10 @@ const alike = (a: number, b: number, ratio: number) => Math.max(a, b) <= Math.mi
 
 /** The "T A B" letters at the start of a TAB line: three pieces of about one size stacked in a column. */
 function findTabLetters(blobs: InkBlob[], spacing: number): InkBlob | null {
-  const letters = blobs.filter((b) => heightOf(b) <= spacing * 2.2).sort((a, b) => a.y0 - b.y0)
+  // Letters are a real size: at least about half a spacing (and a few pixels) each way.
+  const letters = blobs
+    .filter((b) => heightOf(b) <= spacing * 2.2 && heightOf(b) >= Math.max(4, spacing * 0.6) && widthOf(b) >= Math.max(3, spacing * 0.4))
+    .sort((a, b) => a.y0 - b.y0)
   let best: InkBlob | null = null
   for (let i = 0; i < letters.length; i++)
     for (let j = i + 1; j < letters.length; j++)
@@ -1190,6 +1193,8 @@ function findTabLetters(blobs: InkBlob[], spacing: number): InkBlob | null {
         const gap2 = b.y0 - a.y1
         const tall = Math.max(heightOf(t), heightOf(a), heightOf(b))
         if (gap1 < -spacing * 0.2 || gap2 < -spacing * 0.2 || gap1 > tall || gap2 > tall || !alike(Math.max(gap1, 1), Math.max(gap2, 1), 3)) continue
+        // T to B spans at least two spacings: the letters stand across several lines.
+        if (b.y1 - t.y0 < spacing * 2) continue
         const found = { x0: Math.min(t.x0, a.x0, b.x0), y0: t.y0, x1: Math.max(t.x1, a.x1, b.x1), y1: b.y1 }
         if (!best || found.x0 < best.x0) best = found
       }
@@ -1266,6 +1271,8 @@ function anchorLines<S extends { kind?: 'tab' | 'staff'; lines: number[]; spacin
   const found = findTimeSignatureMiddle(blobs, sp, letters ? letters.x1 : s.x0 + sp * 0.5)
   const middle = found !== null && found > top + sp * 0.5 && found < bottom - sp * 0.5 ? found : null
   if (!letters && middle === null) return s
+  // Five lines with no TAB letters are a staff (its time signature sits on the middle line): left as found.
+  if (!letters && s.lines.length === 5 && s.kind !== 'tab') return s
   // Lines are only recovered here, not made up: at most two are added.
   let added = 0
   let ys = [...s.lines]
