@@ -14,7 +14,6 @@ import { ChartPreview } from '../components/ChordChartWorkspace'
 import { CropBox } from '../components/CropBox'
 import { MaskBox } from '../components/MaskBox'
 import { BrushBox } from '../components/BrushBox'
-import { RhythmFixPanel, type MeasureImage } from '../components/RhythmFixPanel'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { JianpuView } from '../components/Jianpu'
@@ -26,13 +25,14 @@ import { db, newId } from '../db/db'
 import { createImageSheet, createSheet, updateSheet } from '../db/repo'
 import { blobToBase64, canvasToJpeg, cropAndScale, decodeImage, openPdf, renderPdfPage, rotate, type CropRect, type Rotation } from '../lib/image'
 import { findSystems } from '../lib/systems'
+import { applyEdits, type DetectEdit, type EditKind } from '../lib/detectEdits'
 import { detectCanvas, deskewWithAngle, drawDetection, enhancedCanvas, markedRows, turnStroke, type DetectHints, type Stroke } from '../lib/tabDetectView'
 import { melodyToAlphaTex, tabToAlphaTex } from '../music/alphatex'
 import { isChordChartContent } from '../music/chordChart'
 import { KEYS, transposeKey } from '../music/chords'
 import { noteName } from '../music/instruments'
 import { isMelodyContent, numberedBase } from '../music/melody'
-import { TIME_SIGNATURES, type Content } from '../music/rhythm'
+import { TIME_SIGNATURES } from '../music/rhythm'
 import { isTabContent } from '../music/tab'
 import { isImageSheetContent } from '../music/imageSheet'
 
@@ -55,6 +55,8 @@ interface PageItem {
   skipDetect: boolean
   /** Highlighter strokes over lines of TAB or staff; with any, only the lines they touch are read. Same frame as `crop`. */
   strokes: Stroke[]
+  /** Taps on the detection preview: numbers, rests and bar lines added, wrong marks taken away. Same frame as `crop`. */
+  edits: { kind: EditKind; x: number; y: number }[]
 }
 
 /** The rotated image with its masked areas painted white. */
@@ -81,6 +83,15 @@ function detectHints(p: PageItem, angle: number, read: HTMLCanvasElement, string
   const { x: cx, y: cy, w: cw, h: ch } = p.crop
   const strokes = p.strokes.map((st) => turnStroke({ kind: st.kind, points: st.points.map((q) => ({ x: (q.x - cx) / cw, y: (q.y - cy) / ch })) }, angle, read.width, read.height))
   return { strokes, strings }
+}
+
+/** The preview taps in pixels of the image read: moved into the crop, then turned with the image when it was levelled. */
+function detectEditsOf(p: PageItem, angle: number, read: HTMLCanvasElement): DetectEdit[] {
+  const { x: cx, y: cy, w: cw, h: ch } = p.crop
+  return p.edits.map((e) => {
+    const q = turnStroke({ kind: 'tab', points: [{ x: (e.x - cx) / cw, y: (e.y - cy) / ch }] }, angle, read.width, read.height).points[0]
+    return { kind: e.kind, x: q.x * read.width, y: q.y * read.height }
+  })
 }
 
 /** A horizontal band of a canvas, enlarged so the music is easy to read (at most 2400 px wide, 3×). */
@@ -148,50 +159,6 @@ const TS_SCHEMA = {
   properties: { timeSignature: { type: 'string', description: 'e.g. "4/4"; "" when none is printed' } },
 }
 
-/** A whole image, at most 1600 px wide. */
-async function wholeImage(blob: Blob): Promise<HTMLCanvasElement> {
-  const img = await createImageBitmap(blob)
-  const k = Math.min(1, 1600 / img.width)
-  const out = document.createElement('canvas')
-  out.width = Math.round(img.width * k)
-  out.height = Math.round(img.height * k)
-  out.getContext('2d')!.drawImage(img, 0, 0, out.width, out.height)
-  img.close()
-  return out
-}
-
-/** A measure cut from its image with some of its neighbours, a red box round it, about 900–1600 px wide. */
-async function measureCrop(blob: Blob, b: MeasureBox): Promise<HTMLCanvasElement> {
-  const img = await createImageBitmap(blob)
-  const w = b.x1 - b.x0
-  const x0 = Math.max(0, b.x0 - w * 0.35)
-  const x1 = Math.min(img.width, b.x1 + w * 0.35)
-  const y0 = Math.max(0, b.y0)
-  const y1 = Math.min(img.height, b.y1)
-  const k = Math.min(Math.max(900 / (x1 - x0), 1), 1600 / (x1 - x0), 4)
-  const out = document.createElement('canvas')
-  out.width = Math.round((x1 - x0) * k)
-  out.height = Math.round((y1 - y0) * k)
-  const ctx = out.getContext('2d')!
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, out.width, out.height)
-  ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height)
-  img.close()
-  ctx.strokeStyle = '#e53935'
-  ctx.lineWidth = Math.max(3, out.width / 300)
-  ctx.strokeRect((b.x0 - x0) * k, 2, w * k, out.height - 4)
-  return out
-}
-
-/** Where a measure is printed on its image (pixels of the image sent to the AI). */
-interface MeasureBox {
-  x0: number
-  y0: number
-  x1: number
-  y1: number
-}
-
 /** Small preview of the rotated, cropped image. */
 function thumbnail(p: PageItem) {
   const c = prepared(p)
@@ -217,13 +184,15 @@ export function RecognizePage() {
   const [editing, setEditing] = useState<string | null>(null)
   const [pdf, setPdf] = useState<{ doc: Awaited<ReturnType<typeof openPdf>>; page: number; preview: string } | null>(null)
   // Per-image results, kept across retries so a failure resumes where it stopped.
-  // `boxes`: where each of the image's measures is printed on it (for correcting one later), when measured.
-  const [results, setResults] = useState<{ pageId: string; blob: Blob; url: string; recognition: Recognition; boxes?: MeasureBox[] }[]>([])
+  const [results, setResults] = useState<{ pageId: string; blob: Blob; url: string; recognition: Recognition }[]>([])
   const [progress, setProgress] = useState({ index: 0, total: 0, elapsed: 0 })
   const [error, setError] = useState<string | null>(null)
   const [savingImages, setSavingImages] = useState(false)
   // What the TAB detector found on the image being edited (an overlay, for checking it).
-  const [detected, setDetected] = useState<{ url: string; tabs: number; bars: number; numbers: number; uncertain: number; staves: number; measures: number } | null>(null)
+  // `angle`: how the image was levelled for it (to turn a tap on the preview back to the page).
+  const [detected, setDetected] = useState<{ url: string; tabs: number; bars: number; numbers: number; uncertain: number; staves: number; measures: number; angle: number } | null>(null)
+  // The tool for adding to the detection on the preview (null: just looking).
+  const [editTool, setEditTool] = useState<EditKind | null>(null)
   const abort = useRef<AbortController | null>(null)
   const thumbs = useMemo(() => new Map(pages.map((p) => [p.id, thumbnail(p)])), [pages])
   const editingPage = pages.find((p) => p.id === editing) ?? null
@@ -237,7 +206,7 @@ export function RecognizePage() {
   const rows = useMemo(() => (workingMasked && editingStrokes?.length ? markedRows(workingMasked, { strokes: editingStrokes, strings: stringsHint }) : []), [workingMasked, editingStrokes, stringsHint])
 
   const addCanvas = (source: HTMLCanvasElement) => {
-    setPages((ps) => [...ps, { id: newId(), source, rotation: 0, crop: FULL, masks: [], note: '', skipDetect: false, strokes: [] }])
+    setPages((ps) => [...ps, { id: newId(), source, rotation: 0, crop: FULL, masks: [], note: '', skipDetect: false, strokes: [], edits: [] }])
     setResults([]) // the image set changed: recognize again
   }
   const updatePage = (id: string, patch: Partial<PageItem>) => {
@@ -341,9 +310,15 @@ export function RecognizePage() {
 
   useEffect(() => setDetected(null), [editing])
 
+  // Taps changed on the preview: keep them with the image and draw the preview again with them.
+  const addEdits = (p: PageItem, edits: PageItem['edits']) => {
+    updatePage(p.id, { edits })
+    showDetection({ ...p, edits })
+  }
+
   const showDetection = (p: PageItem) => {
     const { canvas, angle } = deskewWithAngle(prepared(p))
-    const d = detectCanvas(canvas, detectHints(p, angle, canvas, stringsHint))
+    const d = applyEdits(detectCanvas(canvas, detectHints(p, angle, canvas, stringsHint)), detectEditsOf(p, angle, canvas))
     const tabs = d.staves.filter((x) => x.kind === 'tab')
     setDetected({
       url: drawDetection(enhancedCanvas(canvas), d).toDataURL('image/png'),
@@ -353,6 +328,7 @@ export function RecognizePage() {
       uncertain: tabs.reduce((n, x) => n + x.numbers.filter((k) => k.uncertain).length, 0),
       staves: d.staves.length - tabs.length,
       measures: staffLayout(d)?.measures.length ?? 0,
+      angle,
     })
   }
 
@@ -380,7 +356,7 @@ export function RecognizePage() {
         let context = [continuation, note].filter(Boolean).join('\n') || undefined
         // TAB: the app finds the lines, columns and numbers itself; the AI only reads the marked boxes and the rhythm.
         // "Skip detection": the whole image goes to the AI with the general prompt, without the app's marks.
-        const detection = !page.skipDetect && (expected === 'auto' || expected === 'tab' || expected === 'staff') ? detectCanvas(canvas, detectHints(page, angle, canvas, stringsHint)) : null
+        const detection = !page.skipDetect && (expected === 'auto' || expected === 'tab' || expected === 'staff') ? applyEdits(detectCanvas(canvas, detectHints(page, angle, canvas, stringsHint)), detectEditsOf(page, angle, canvas)) : null
         const layout = detection && expected !== 'staff' ? layoutFromDetection(detection) : null
         // Standard notation without TAB: the app finds staves and measures; the AI copies what is printed.
         // (Not when the user picked TAB: a TAB whose lines were not found must not turn into staff notation.)
@@ -400,17 +376,12 @@ export function RecognizePage() {
         }
         if (pageTs) context = [context, `The time signature is ${pageTs}${tsHint ? ' (set by the user)' : ' (read from the start of the music)'}: use it for every measure unless a change is printed at a measure.`].filter(Boolean).join('\n')
         let recognition: Recognition
-        let boxes: MeasureBox[] | undefined
         if (staff && detection) {
           // One request per staff, cut from the marked page and enlarged, so note heads, beams and
           // small marks are big enough to read.
           const marked = markStaffImage(enhancedCanvas(canvas), detection, staff)
           const k = marked.width / canvas.width
           const groups = staffGroups(detection, staff)
-          boxes = staff.measures.map((m) => {
-            const st = detection.staves[m.staff]
-            return { x0: m.x0, x1: m.x1, y0: st.lines[0] - st.spacing * 4, y1: st.lines[st.lines.length - 1] + st.spacing * 4 }
-          })
           const answers: StaffAnswer[] = []
           for (const g of groups) {
             const band = cropStaff(marked, g, k)
@@ -432,10 +403,6 @@ export function RecognizePage() {
           const marked = markImage(enhancedCanvas(canvas), detection, layout)
           const k = marked.width / canvas.width
           const groups = systemGroups(detection, layout)
-          boxes = layout.measures.map((m) => {
-            const g = groups.find((x) => x.measures.includes(m.no))
-            return { x0: m.x0, x1: m.x1, y0: g?.y0 ?? 0, y1: g?.y1 ?? canvas.height }
-          })
           const answers: MarkedAnswer[] = []
           for (const g of groups) {
             const band = groups.length > 1 ? cropBand(marked, g.y0 * k, g.y1 * k) : marked
@@ -455,8 +422,7 @@ export function RecognizePage() {
         if (pageTs) recognition = { ...recognition, timeSignature: pageTs, ...(tsReadHere ? { warnings: [...recognition.warnings, t('ai.tsRead', { ts: pageTs })] } : {}) }
         // The type the user picked wins over the AI's reading (later images are told it too).
         recognition = applyExpected(recognition, expected, (read) => t('ai.notationKept', { read: t(`sheetType.${read}`), chosen: t(`sheetType.${expected}`) }))
-        // Measure places are kept only when they match the measures read, one for one.
-        done.push({ pageId: page.id, blob, url: URL.createObjectURL(blob), recognition, ...(boxes && boxes.length === recognition.measures.length ? { boxes } : {}) })
+        done.push({ pageId: page.id, blob, url: URL.createObjectURL(blob), recognition })
         setResults([...done])
       }
       const merged = mergeRecognitions(done.map((d) => d.recognition), (n, w) => t('ai.imageWarning', { n, text: w }))
@@ -543,11 +509,12 @@ export function RecognizePage() {
                   <div key={p.id} className={`page-item${results.some((r) => r.pageId === p.id) ? ' done' : ''}`}>
                     <span className="page-no">{i + 1}</span>
                     <img src={thumbs.get(p.id)} alt="" onClick={() => (setEditing(p.id), setStage('crop'))} />
-                    {(p.masks.length > 0 || p.strokes.length > 0 || p.note.trim() !== '' || p.skipDetect) && (
+                    {(p.masks.length > 0 || p.strokes.length > 0 || p.edits.length > 0 || p.note.trim() !== '' || p.skipDetect) && (
                       <span className="small muted">
                         {[
                           p.masks.length > 0 && t('ai.mask.count', { count: p.masks.length }),
                           p.strokes.length > 0 && t('ai.mark.marked'),
+                          p.edits.length > 0 && t('ai.edit.count', { count: p.edits.length }),
                           p.note.trim() && t('ai.note.has'),
                           p.skipDetect && t('ai.skipDetect.short'),
                         ].filter(Boolean).join(' · ')}
@@ -607,8 +574,8 @@ export function RecognizePage() {
             <strong>{t('ai.imageN', { n: pages.indexOf(editingPage) + 1 })}</strong>
             <span className="small muted">{t('ai.cropHint')}</span>
             <span className="spacer" />
-            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 270) % 360) as Rotation, crop: FULL, masks: [], strokes: [] })}>⟲ {t('ai.rotate')}</button>
-            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 90) % 360) as Rotation, crop: FULL, masks: [], strokes: [] })}>⟳ {t('ai.rotate')}</button>
+            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 270) % 360) as Rotation, crop: FULL, masks: [], strokes: [], edits: [] })}>⟲ {t('ai.rotate')}</button>
+            <button className="btn" onClick={() => updatePage(editingPage.id, { rotation: ((editingPage.rotation + 90) % 360) as Rotation, crop: FULL, masks: [], strokes: [], edits: [] })}>⟳ {t('ai.rotate')}</button>
             <button className="btn" onClick={() => updatePage(editingPage.id, { crop: FULL })}>{t('ai.fullImage')}</button>
             <button className="btn" aria-pressed={!!detected} onClick={() => (detected ? setDetected(null) : showDetection(editingPage))}>{t('ai.detect.toggle')}</button>
           </div>
@@ -643,7 +610,36 @@ export function RecognizePage() {
             <>
               <p className="small" style={{ margin: 0 }}>{detected.tabs ? t('ai.detect.summary', detected) : detected.staves ? t('ai.detect.staffSummary', detected) : t('ai.detect.none')}</p>
               {editingPage.skipDetect && <p className="small warn" style={{ margin: 0 }}>{t('ai.skipDetect.previewNote')}</p>}
-              <img className="pdf-preview" src={detected.url} alt="" />
+              <div className="row">
+                <div className="segmented" role="group" aria-label={t('ai.edit.title')}>
+                  {(['number', 'rest', 'bar', 'remove'] as const).map((k) => (
+                    <button key={k} aria-pressed={editTool === k} onClick={() => setEditTool(editTool === k ? null : k)}>{t(`ai.edit.${k}`)}</button>
+                  ))}
+                </div>
+                {editingPage.edits.length > 0 && (
+                  <>
+                    <button className="btn" onClick={() => addEdits(editingPage, editingPage.edits.slice(0, -1))}>{t('ai.edit.undo')}</button>
+                    <button className="btn" onClick={() => addEdits(editingPage, [])}>{t('ai.edit.clear')}</button>
+                  </>
+                )}
+              </div>
+              <p className="small muted" style={{ margin: 0 }}>{editTool ? t(`ai.edit.${editTool}Hint`) : t('ai.edit.hint')}</p>
+              <img
+                className={`pdf-preview${editTool ? ' editing' : ''}`}
+                src={detected.url}
+                alt=""
+                onClick={(e) => {
+                  if (!editTool) return
+                  const r = e.currentTarget.getBoundingClientRect()
+                  const u = (e.clientX - r.left) / r.width
+                  const v = (e.clientY - r.top) / r.height
+                  // Back from the levelled, cropped image to the page the crop is taken from.
+                  const read = { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight } as HTMLCanvasElement
+                  const q = turnStroke({ kind: 'tab', points: [{ x: u, y: v }] }, -detected.angle, read.width, read.height).points[0]
+                  const { x: cx, y: cy, w: cw, h: ch } = editingPage.crop
+                  addEdits(editingPage, [...editingPage.edits, { kind: editTool, x: cx + q.x * cw, y: cy + q.y * ch }])
+                }}
+              />
             </>
           ) : editMode === 'mask' ? (
             <>
@@ -702,7 +698,6 @@ export function RecognizePage() {
         <Review
           result={merged}
           images={results.map((r) => r.url)}
-          sources={results.filter((r) => r.recognition.notation !== 'unknown').map((r) => ({ blob: r.blob, boxes: r.boxes, count: r.recognition.measures.length }))}
           boundaries={results
             .filter((r) => r.recognition.notation !== 'unknown')
             .map((r) => r.recognition.measures.length)
@@ -787,11 +782,9 @@ function SaveImagesDialog({ open, onClose, onSave }: { open: boolean; onClose: (
   )
 }
 
-function Review({ result, images, sources, boundaries, onRetry, onCreate }: {
+function Review({ result, images, boundaries, onRetry, onCreate }: {
   result: Recognition
   images: string[] // object URLs of the cropped images, in order
-  /** The images read, with where each of their measures is printed (when measured) and how many there are. */
-  sources: { blob: Blob; boxes?: MeasureBox[]; count: number }[]
   boundaries: number[] // bar indexes where images 2…n start
   onRetry: () => void
   onCreate: (s: ImportedSheet, sectionId: string | null) => Promise<void>
@@ -807,13 +800,6 @@ function Review({ result, images, sources, boundaries, onRetry, onCreate }: {
   const [tidyOpen, setTidyOpen] = useState(false)
   // Tidied content, valid only for the conversion it was made from (changing key/tuning reconverts).
   const [tidied, setTidied] = useState<{ from: ImportedSheet['content']; content: ImportedSheet['content'] } | null>(null)
-  // The conversion whose overlapping measures were removed (the measures then no longer match the images one for one).
-  const [removedFrom, setRemovedFrom] = useState<ImportedSheet['content'] | null>(null)
-  // Fixing the rhythm: the measure picked on the score, and the user's notes and highlights per measure for the AI.
-  const [fixing, setFixing] = useState(false)
-  const [picked, setPicked] = useState<number | null>(null)
-  const [fixNotes, setFixNotes] = useState<Record<number, string>>({})
-  const [fixStrokes, setFixStrokes] = useState<Record<number, Stroke[]>>({})
 
   const imported = useMemo(() => {
     // Overrides are applied to the transcription and converted again (numbered notation depends on the key).
@@ -845,22 +831,6 @@ function Review({ result, images, sources, boundaries, onRetry, onCreate }: {
     return null
   }, [final])
   const measures = 'measures' in final.content ? final.content.measures.length : 0
-  const overlapsRemoved = removedFrom !== null && removedFrom === converted.content
-  const canFix = !!tex && measures > 0
-  const fixContent = (next: Content) => setTidied({ from: converted.content, content: next as ImportedSheet['content'] })
-  // The measure's picture for the AI: cut out of its image with a red box round it when its place is
-  // known, else the whole image (when it can still be told which one).
-  const loadImage = async (m: number): Promise<MeasureImage | null> => {
-    const total = sources.reduce((t, x) => t + x.count, 0)
-    if (overlapsRemoved || total !== measures) return sources.length === 1 ? { canvas: await wholeImage(sources[0].blob), measureNo: m + 1 } : null
-    let page = 0
-    let local = m
-    while (page < sources.length && local >= sources[page].count) local -= sources[page++].count
-    const src = sources[page]
-    if (!src) return null
-    const box = src.boxes?.[local]
-    return box ? { canvas: await measureCrop(src.blob, box) } : { canvas: await wholeImage(src.blob), measureNo: local + 1 }
-  }
   const noop = () => {}
 
   return (
@@ -914,15 +884,9 @@ function Review({ result, images, sources, boundaries, onRetry, onCreate }: {
             </label>
           </div>
           <div className="tidy-callout">
-            <span className="small">{overlapsRemoved ? t('tidy.applied') : t('tidy.reviewHint')}</span>
+            <span className="small">{tidied && tidied.from === converted.content ? t('tidy.applied') : t('tidy.reviewHint')}</span>
             <button className="btn" onClick={() => setTidyOpen(true)}>{t('tidy.button')}</button>
           </div>
-          {canFix && (
-            <div className="tidy-callout">
-              <span className="small">{fixing ? t('fix.pickHint') : t('fix.hint')}</span>
-              <button className="btn" aria-pressed={fixing} onClick={() => (setFixing(!fixing), setPicked((p) => p ?? 0))}>{t('fix.button')}</button>
-            </div>
-          )}
           <p className="muted small" style={{ margin: 0 }}>{t('ai.reviewHint')}</p>
           <div className="row">
             <button className="btn" onClick={onRetry} disabled={busy}>{t('ai.retry')}</button>
@@ -932,25 +896,8 @@ function Review({ result, images, sources, boundaries, onRetry, onCreate }: {
             </button>
           </div>
         </div>
-        {fixing && canFix && picked !== null && picked < measures && (
-          <div className="panel">
-            <RhythmFixPanel
-              content={final.content as Content}
-              kind={final.type === 'tab' ? 'tab' : 'staff'}
-              measure={picked}
-              timeSignature={final.timeSignature}
-              loadImage={loadImage}
-              note={fixNotes[picked] ?? ''}
-              onNote={(text) => setFixNotes((n) => ({ ...n, [picked]: text }))}
-              strokes={fixStrokes[picked] ?? []}
-              onStrokes={(st) => setFixStrokes((x) => ({ ...x, [picked]: st }))}
-              onChange={fixContent}
-              onMeasure={setPicked}
-            />
-          </div>
-        )}
         {tex ? (
-          <ScoreView key={tex} tex={tex} visible profile={final.type === 'tab' ? 'tab' : 'score'} range={fixing && picked !== null ? [picked, picked + 1] : [0, 0]} onMeasureClick={fixing ? setPicked : noop} onApi={noop} onBeat={noop} onStatus={noop} />
+          <ScoreView key={tex} tex={tex} visible profile={final.type === 'tab' ? 'tab' : 'score'} range={[0, 0]} onMeasureClick={noop} onApi={noop} onBeat={noop} onStatus={noop} />
         ) : isMelodyContent(final.content) ? (
           <JianpuView content={final.content} base={numberedBase(final.tuning, final.key)} keyName={final.key} timeSignature={final.timeSignature} tempo={final.tempo} title={final.title} range={[0, 0]} playing={null} onMeasureClick={noop} />
         ) : isChordChartContent(final.content) ? (
@@ -979,9 +926,9 @@ function Review({ result, images, sources, boundaries, onRetry, onCreate }: {
           onClose={() => setTidyOpen(false)}
           content={final.content}
           timeSignature={final.timeSignature}
-          overlaps={overlapsRemoved ? undefined : boundaries}
+          overlaps={tidied ? undefined : boundaries}
           overlapsOnly
-          onApply={(c) => (setTidied({ from: converted.content, content: c }), setRemovedFrom(converted.content))}
+          onApply={(c) => setTidied({ from: converted.content, content: c })}
         />
       )}
     </div>

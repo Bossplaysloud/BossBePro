@@ -306,3 +306,33 @@ describe('rests and columns with no stem (4/4, eighths measured under the TAB)',
     expect(prompt).toContain('answer "rest"')
   })
 })
+
+describe('rests the user marked on the detection preview', () => {
+  const e8: ColumnRhythm = { duration: 8, dotted: false, triplet: false }
+  const col = (id: number, x: number) => ({ id, staff: 0, x, rhythm: e8, boxes: [{ string: 1, box: { x0: x - 2, y0: 0, x1: x + 2, y1: 4 } }] })
+  // 4/4: seven measured eighths, and the user marked a rest before the first one (小幸運, measure 1).
+  const layout = { strings: 6, columns: [1, 2, 3, 4, 5, 6, 7].map((id) => col(id, 10 + id * 10)), measures: [{ no: 1, columns: [1, 2, 3, 4, 5, 6, 7], x0: 0, x1: 100, rests: [0] }] }
+  const answer = (events: MarkedAnswer['measures'][number]['events']): MarkedAnswer => ({
+    title: null, tempo: null, timeSignature: '4/4', key: null, capo: null, tuning: null, warnings: [],
+    columns: [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id, notes: [{ string: 1, text: '2', technique: 'none' as const }] })),
+    measures: [{ measure: 1, timeSignature: null, events }],
+  })
+  const columns = [1, 2, 3, 4, 5, 6, 7].map((c) => ev('column', c, '8'))
+
+  it('tells the AI where the rest is', () => {
+    const p = buildMarkedPrompt(layout, { language: 'en' })
+    expect(p).toContain('m1: c1 c2 c3 c4 c5 c6 c7 (the user marked a rest before c1)')
+    expect(p).toContain('Where the user marked a rest')
+  })
+
+  it('puts the rest in when the AI left it out, and the measure adds up', () => {
+    const r = markedToRecognition(answer(columns), layout)
+    expect(r.measures[0].beats.map((b) => [b.tab.length ? 'note' : 'rest', b.duration])).toEqual([['rest', '8'], ...Array(7).fill(['note', '8'])])
+    expect(r.warnings).toEqual([])
+  })
+
+  it('does not add a second rest when the AI gave it', () => {
+    const r = markedToRecognition(answer([ev('rest', null, '8'), ...columns]), layout)
+    expect(r.measures[0].beats.filter((b) => !b.tab.length)).toHaveLength(1)
+  })
+})

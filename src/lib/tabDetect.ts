@@ -42,6 +42,8 @@ export interface TabNumber {
   small?: boolean
   /** Not a number but a slide stroke ("/", "\\") or a piece of an arc: kept for linking, not read. */
   stroke?: boolean
+  /** Added by the user on the detection preview (a number the detector missed). */
+  added?: boolean
 }
 
 export interface Staff {
@@ -65,6 +67,8 @@ export interface Staff {
   rests?: StaffRest[]
   /** Staff: the key signature at its start, as measured (sharps +, flats −). */
   keySignature?: number
+  /** TAB: where the user marked a rest on the detection preview (x of each). */
+  restMarks?: number[]
 }
 
 export interface ColumnRhythm {

@@ -34,6 +34,8 @@ export interface MarkedMeasure {
   columns: number[] // column ids, left to right
   x0: number
   x1: number
+  /** Rests the user marked on the preview: for each, how many of the measure's columns come before it. */
+  rests?: number[]
 }
 
 export interface MarkedLayout {
@@ -86,8 +88,9 @@ export function layoutFromDetection(d: Detection): MarkedLayout | null {
     }
     for (let i = 0; i + 1 < bounds.length; i++) {
       if (bounds[i + 1] - bounds[i] < s.spacing * 2) continue
-      const inside = ids.filter((c) => c.x > bounds[i] && c.x < bounds[i + 1]).map((c) => c.id)
-      measures.push({ no: measures.length + 1, columns: inside, x0: bounds[i], x1: bounds[i + 1] })
+      const inside = ids.filter((c) => c.x > bounds[i] && c.x < bounds[i + 1])
+      const rests = (s.restMarks ?? []).filter((x) => x > bounds[i] && x < bounds[i + 1]).map((x) => inside.filter((c) => c.x < x).length)
+      measures.push({ no: measures.length + 1, columns: inside.map((c) => c.id), x0: bounds[i], x1: bounds[i + 1], ...(rests.length ? { rests } : {}) })
     }
   }
   // Links point at a column of the same staff by its index there; turn that into the column id.
@@ -238,7 +241,12 @@ export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW
   const columns = layout.columns
     .map((c) => `c${c.id}: strings ${c.boxes.map((b) => b.string).join(', ')}${c.grace ? ' (small numbers: a grace note)' : ''}${colTuplet(c) ? ' (under a tuplet bracket)' : ''}${restLike(c, layout.strings) ? ' (no stem under it: a rest sign, or a whole note)' : ''}`)
     .join('\n')
-  const measures = layout.measures.map((m) => `m${m.no}: ${m.columns.length ? m.columns.map((c) => `c${c}`).join(' ') : '(no columns)'}`).join('\n')
+  // Where the user marked a rest: before the column that follows it, or at the end.
+  const restsOf = (m: MarkedMeasure) =>
+    (m.rests ?? []).map((k) => (k < m.columns.length ? `a rest before c${m.columns[k]}` : m.columns.length ? `a rest after c${m.columns[m.columns.length - 1]}` : 'a rest')).join(', ')
+  const measures = layout.measures
+    .map((m) => `m${m.no}: ${m.columns.length ? m.columns.map((c) => `c${c}`).join(' ') : '(no columns)'}${m.rests?.length ? ` (the user marked ${restsOf(m)})` : ''}`)
+    .join('\n')
   return [
     'This image is guitar tablature (TAB), possibly with a standard staff above each TAB. String 1 is the top TAB line.',
     'I have already located every fret number: each has a thin red box, and each column of numbers has a red column number printed under the TAB. Trust these marks: do not look for other numbers and do not move numbers to other strings or columns.',
@@ -250,6 +258,7 @@ export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW
     '   Values: tuplet = the number printed on the bracket (3 triplet, 6 sextuplet, 5) for exactly the notes under it, 0 otherwise; six sixteenths under a "6" are one sextuplet (6), not two triplets. In 6/8, 9/8 and 12/8 the eighths are beamed in threes (one beat = three eighths). The events of each measure must add up to the time signature (6/8 = six eighths, 3/4 = three quarters); a short first measure is a pickup.',
     '3. Copy the title, tempo, time signature, key, capo (e.g. "Capo fret 3" → 3) and tuning when written.',
     layout.columns.some((c) => c.rhythm) ? 'The app has already measured the rhythm printed under the TAB; still list every column in order, and add the rests and tied notes you see.' : '',
+    layout.measures.some((m) => m.rests?.length) ? 'Where the user marked a rest, a rest is printed: give a "rest" event exactly there, with the value printed.' : '',
     opts.context ?? '',
     '',
     'Columns (number: strings of its boxes):',
@@ -378,7 +387,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
     if (change) ts = change
     // The AI's events, keeping each of this measure's columns once and in order.
     const seen = new Set<number>()
-    type Ev = { beat: RecognizedBeat; x: number | null; known: boolean; measured?: boolean }
+    type Ev = { beat: RecognizedBeat; x: number | null; known: boolean; measured?: boolean; marked?: boolean }
     const events: Ev[] = []
     let last: RecognizedTabNote[] = []
     const columnEvent = (id: number, e?: MarkedAnswer['measures'][number]['events'][number]): Ev | null => {
@@ -423,6 +432,15 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
     for (const missing of m.columns.filter((c) => !seen.has(c))) {
       const ev = columnEvent(missing)
       if (ev) events.push(ev)
+    }
+    // A rest the user marked is there even when the AI gave none: an eighth for now (the measure check settles it).
+    for (const k of [...(m.rests ?? [])].sort((a, b) => b - a)) {
+      const played = events.map((e, i) => (e.x != null && !e.beat.grace && e.beat.tab.length ? i : -1)).filter((i) => i >= 0)
+      const at = k < played.length ? played[k] : events.length
+      const from = k > 0 && k - 1 < played.length ? played[k - 1] + 1 : 0
+      if (events.slice(from, at).some((e) => !e.beat.tab.length && !e.beat.grace)) continue
+      const x = k < played.length ? (events[played[k]].x! + (k > 0 ? events[played[k - 1]].x! : m.x0)) / 2 : m.x1
+      events.splice(at, 0, { beat: blankBeat('8'), x, known: false, marked: true })
     }
     // Rests and held notes between two columns under the same bracket (or both outside one) follow them.
     events.forEach((ev, i) => {
@@ -471,6 +489,8 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
       if (filled) beats = filled
     }
     const have = beats.reduce((t, b) => t + played(b), 0)
+    // A rest the user marked whose value makes the measure add up is settled.
+    if (Math.abs(have - total) < 1e-6) for (const e of events) if (e.marked) e.known = true
     // Re-times the measure from the column spacing.
     const retime = (bs: RecognizedBeat[]): RecognizedBeat[] | null => {
       // Positions for rests and ties: halfway between their neighbours.

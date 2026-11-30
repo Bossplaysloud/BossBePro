@@ -250,8 +250,33 @@ export function drawDetection(src: HTMLCanvasElement, d: Detection): HTMLCanvasE
       ctx.lineWidth = n.uncertain ? 2 * unit : unit
       ctx.setLineDash(n.uncertain ? [3 * unit, 2 * unit] : n.small ? [unit, 2 * unit] : [])
       ctx.strokeRect(n.box.x0 - 2 * unit, n.box.y0 - 2 * unit, n.box.x1 - n.box.x0 + 4 * unit, n.box.y1 - n.box.y0 + 4 * unit)
+      // Added by the user: a "+" above it.
+      if (n.added) {
+        ctx.fillStyle = '#f57c00'
+        ctx.font = `bold ${Math.max(9, Math.round(s.spacing * 0.8))}px sans-serif`
+        ctx.textAlign = 'center'
+        ctx.fillText('+', (n.box.x0 + n.box.x1) / 2, n.box.y0 - 3 * unit)
+      }
     }
     ctx.setLineDash([])
+    // Rests the user marked: an orange ring across the staff with "休" in it.
+    if (s.restMarks?.length) {
+      const mid = (s.lines[0] + s.lines[s.lines.length - 1]) / 2
+      ctx.strokeStyle = '#f57c00'
+      ctx.fillStyle = '#f57c00'
+      ctx.lineWidth = 2 * unit
+      ctx.font = `bold ${Math.max(9, Math.round(s.spacing * 0.9))}px sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      for (const x of s.restMarks) {
+        ctx.beginPath()
+        ctx.arc(x, mid, s.spacing * 0.8, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.fillText('休', x, mid)
+      }
+      ctx.textBaseline = 'alphabetic'
+      ctx.lineWidth = unit
+    }
     ctx.lineWidth = unit
     ctx.fillStyle = '#1e88e5'
     ctx.font = `${Math.max(9, Math.round(s.spacing * 0.8))}px sans-serif`

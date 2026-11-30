@@ -1077,15 +1077,5 @@ dialog.modal { border: 0; border-radius: 28px; background: var(--bg); box-shadow
 }
 .update-bar .btn { min-height: 32px; padding: 0 14px; }
 @media print { .update-bar { display: none !important; } }
-/* Fixing the rhythm of a measure on the recognition result */
-.fix-panel .row { flex-wrap: wrap; gap: 6px; }
-.fix-sum { margin-left: auto; padding: 2px 10px; border-radius: 999px; }
-.fix-sum.ok { background: color-mix(in srgb, var(--type-numbered) 22%, transparent); }
-.fix-sum.off { background: color-mix(in srgb, var(--danger) 18%, transparent); }
-.fix-beats { display: flex; flex-wrap: wrap; gap: 6px; }
-.fix-beat { display: flex; flex-direction: column; align-items: center; min-width: 52px; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); font: inherit; cursor: pointer; }
-.fix-beat.rest { color: var(--text-muted); }
-.fix-beat.on { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
-.fix-tools .btn { min-height: 34px; padding: 0 10px; }
-.fix-tools .btn[aria-pressed='true'] { background: var(--accent); color: var(--accent-text); }
-.fix-ai { padding-top: 10px; border-top: 1px solid var(--border); }
+/* Adding to the detection: the preview takes taps */
+.pdf-preview.editing { cursor: crosshair; touch-action: manipulation; }
