@@ -109,7 +109,9 @@ export function detectCanvas(src: HTMLCanvasElement, hints: DetectHints = {}): D
   const spacing = tabs.length ? Math.min(...tabs.map((s) => s.spacing)) : 0
   // Small print: run again on an enlarged copy (no larger than about 6000 px).
   const grow = spacing && spacing < MIN_SPACING ? Math.min(4, MIN_SPACING / spacing, 6000 / Math.max(src.width, src.height) / shrink) : 1
-  const factor = shrink * grow
+  // The scale the detection was made at (not enlarged when it would gain little): coordinates go
+  // back to the image by it.
+  const factor = grow > 1.2 ? shrink * grow : shrink
   const d = grow > 1.2 ? run(scaled(src, factor), hints) : first
   if (factor === 1) return d
   const k = 1 / factor
