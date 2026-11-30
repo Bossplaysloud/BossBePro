@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { tupletOf, type RecognizedBeat } from './schema'
 import type { ColumnRhythm, Detection, Staff } from '../lib/tabDetect'
-import { buildMarkedPrompt, layoutFromDetection, linkNotes, markedToRecognition, mergeMarkedAnswers, readNote, subLayout, systemGroups, type MarkedAnswer } from './markedTab'
+import { answerForm, buildMarkedPrompt, layoutFromDetection, linkNotes, markedToRecognition, mergeMarkedAnswers, readNote, subLayout, systemGroups, type MarkedAnswer } from './markedTab'
 import { toImportedSheet } from './toContent'
 
 /** Gravity, measure 1 (6/8) and measure 2, as the detector measures them. */
@@ -35,6 +35,9 @@ const answer = (measures: MarkedAnswer['measures']): MarkedAnswer => ({
   measures,
 })
 
+/** The app's checks, without the notes on where the AI's rhythm differs from the preview (tested on their own below). */
+const checks = (w: string[]) => w.filter((x) => !/^(aiRhythm|aiInserted):/.test(x))
+
 const ev = (type: 'column' | 'rest' | 'tie', column: number | null, duration: '4' | '8' | '16', dotted = false, triplet = false) => ({ type, column, duration, dotted, triplet })
 
 describe('marked TAB', () => {
@@ -60,7 +63,7 @@ describe('marked TAB', () => {
     expect(m1.beats[2].tab.find((n) => n.string === 3)!.techniques).toEqual([])
     expect(m1.beats.map((b) => b.duration)).toEqual(['4', '8', '8', '8', '8', '8', '8'])
     expect(m2.beats.map((b) => b.tab.length && b.tab[0].tie)).toEqual([false, true, false, 0, false])
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
     expect(r.capo).toBe(3)
   })
 
@@ -74,7 +77,7 @@ describe('marked TAB', () => {
     const len = (b: (typeof r.measures)[number]['beats'][number]) => (32 / Number(b.duration)) * (b.dotted ? 1.5 : 1) * (b.triplet ? 2 / 3 : 1)
     expect(r.measures[0].beats.reduce((t, b) => t + len(b), 0)).toBe(24)
     expect(r.measures[1].beats.reduce((t, b) => t + len(b), 0)).toBe(24)
-    expect(r.warnings).toEqual(['reflowed:1'])
+    expect(checks(r.warnings)).toEqual(['reflowed:1'])
   })
 })
 
@@ -118,7 +121,7 @@ describe('rhythm measured under the TAB', () => {
     const r = markedToRecognition(a, layout)
     expect(r.measures[0].beats.map((b) => b.duration)).toEqual(['4', '4', '4', '4'])
     expect(r.measures[1].beats.map((b) => [b.duration, b.dotted])).toEqual([['4', true], ['8', false], ['2', false]])
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
   })
 })
 
@@ -141,7 +144,7 @@ describe('grace notes, brackets and lines of music', () => {
     const beats = r.measures[0].beats
     expect(beats[0].grace).toBe(true)
     expect(beats.map((b) => tupletOf(b))).toEqual([0, 0, 3, 3, 0, 0, 0])
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
   })
 
   it('splits the page into lines of music and joins the answers', () => {
@@ -186,7 +189,7 @@ describe('short first and last measures', () => {
     const r = markedToRecognition(a, layout)
     const len = (b: RecognizedBeat) => (32 / Number(b.duration)) * (b.dotted ? 1.5 : 1)
     expect(r.measures.map((m) => m.beats.reduce((t, b) => t + len(b), 0))).toEqual([32, 32])
-    expect(r.warnings).toEqual(['reflowed:1, 2'])
+    expect(checks(r.warnings)).toEqual(['reflowed:1, 2'])
   })
 })
 
@@ -246,7 +249,7 @@ describe('sextuplets', () => {
     expect(layout.columns.map((c) => c.tuplet)).toEqual([6, 6, 6, 6, 6, 6, 0])
     const r = markedToRecognition(answerWith(0), layout)
     expect(r.measures[0].beats.map((b) => tupletOf(b))).toEqual([6, 6, 6, 6, 6, 6, 0])
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
     expect(markedToRecognition(answerWith(3), layout).measures[0].beats.map((b) => tupletOf(b))).toEqual([3, 3, 3, 3, 3, 3, 0])
     const s = toImportedSheet(r, 'x')
     expect((s.content as { measures: { beats: { tuplet?: number }[] }[] }).measures[0].beats.map((b) => b.tuplet ?? 0)).toEqual([6, 6, 6, 6, 6, 6, 0])
@@ -257,7 +260,7 @@ describe('sextuplets', () => {
     const layout = { strings: 6, measures: [{ no: 1, columns: [1, 2, 3, 4, 5, 6, 7], x0: 0, x1: 200 }], columns: xs.map((x, i) => ({ id: i + 1, staff: 0, x, rhythm: i < 6 ? six : { duration: 4 as const, dotted: false, triplet: false }, boxes: [{ string: 1, box: { x0: x - 2, y0: 0, x1: x + 2, y1: 4 } }] })) }
     const r = markedToRecognition(answerWith(0), layout)
     expect(r.measures[0].beats.map((b) => [b.duration, tupletOf(b)])).toEqual([...Array(6).fill(['16', 6]), ['4', 0]])
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
   })
 })
 
@@ -276,7 +279,7 @@ describe('rests and columns with no stem (4/4, eighths measured under the TAB)',
     const r = markedToRecognition(a, layout)
     expect(r.measures[0].beats[0]).toMatchObject({ duration: '8', tab: [] })
     expect(r.measures[0].beats.slice(1).every((b) => b.duration === '8' && b.tab.length === 1)).toBe(true)
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
   })
 
   it('does not take a column with no stem as a whole note: the measure decides its value', () => {
@@ -285,7 +288,7 @@ describe('rests and columns with no stem (4/4, eighths measured under the TAB)',
     const a = answerOf([1, 2, 3, 4, 5, 6, 7].map((id) => read(id, '3', id === 7 ? 2 : 1)), [{ measure: 1, timeSignature: null, events: [] }])
     const r = markedToRecognition(a, layout)
     expect(r.measures[0].beats.map((b) => b.duration)).toEqual(['8', '8', '8', '8', '8', '8', '4'])
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
   })
 
   it('keeps the measured values and fixes the one rest the AI got wrong', () => {
@@ -328,7 +331,7 @@ describe('rests the user marked on the detection preview', () => {
   it('puts the rest in when the AI left it out, and the measure adds up', () => {
     const r = markedToRecognition(answer(columns), layout)
     expect(r.measures[0].beats.map((b) => [b.tab.length ? 'note' : 'rest', b.duration])).toEqual([['rest', '8'], ...Array(7).fill(['note', '8'])])
-    expect(r.warnings).toEqual([])
+    expect(checks(r.warnings)).toEqual([])
   })
 
   it('does not add a second rest when the AI gave it', () => {
@@ -363,6 +366,76 @@ describe('chords and strum arrows', () => {
     const r = markedToRecognition(a, layout)
     expect(r.measures[0].beats[0].tab.map((n) => [n.string, n.fret])).toEqual([[2, 3], [3, 4], [4, 5], [5, 5], [6, 3]])
     expect(r.measures[0].beats[1].tab.map((n) => n.string)).toEqual([6])
-    expect(r.warnings).toEqual(['chordAdded:1'])
+    expect(checks(r.warnings)).toEqual(['chordAdded:1'])
+  })
+})
+
+describe('the result keeps every box of the detection preview', () => {
+  const layout = layoutFromDetection(detection())!
+  const full = [
+    { measure: 1, timeSignature: null, events: [ev('column', 1, '4'), ev('column', 2, '8', false, true), ev('column', 3, '8', false, true), ev('column', 4, '8', false, true), ev('column', 5, '8', false, true), ev('column', 6, '8', false, true), ev('column', 7, '8', false, true)] },
+    { measure: 2, timeSignature: null, events: [ev('column', 8, '8'), ev('tie', null, '8'), ev('column', 9, '8'), ev('rest', null, '8'), ev('column', 10, '4')] },
+  ]
+
+  it('keeps a box the AI did not read as an "x" and says where', () => {
+    const a = answer(full)
+    a.columns[0].notes = a.columns[0].notes.filter((n) => n.string !== 4) // not answered
+    a.columns[8].notes = [{ string: 3, text: '?', technique: 'none' }] // not a number
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats[0].tab.map((n) => [n.string, n.fret, n.dead])).toEqual([[2, 3, false], [3, 4, false], [4, null, true], [6, 3, false]])
+    expect(r.measures[1].beats[2].tab).toMatchObject([{ string: 3, dead: true }])
+    expect(r.warnings).toContain('unreadBoxes:2:1, 2')
+  })
+
+  it('keeps a whole column the AI left out', () => {
+    const a = answer(full)
+    a.columns = a.columns.filter((c) => c.id !== 4)
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats).toHaveLength(7)
+    expect(r.measures[0].beats[3].tab).toMatchObject([{ string: 3, dead: true }])
+    expect(r.warnings).toContain('unreadBoxes:1:1')
+  })
+
+  it('leaves out a box the AI said holds no number, and says where', () => {
+    const a = answer(full)
+    a.columns[0].notes.find((n) => n.string === 4)!.text = ''
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats[0].tab.map((n) => n.string)).toEqual([2, 3, 6])
+    expect(r.warnings).toContain('emptyBoxes:1:1')
+    expect(r.warnings.some((w) => w.startsWith('unreadBoxes'))).toBe(false)
+  })
+
+  it('a rest sign boxed as a number stays a rest, without a warning', () => {
+    const a = answer(full)
+    a.columns[3].notes = [{ string: 3, text: 'rest', technique: 'none' }]
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats[3].tab).toEqual([])
+    expect(r.warnings.some((w) => /^(unreadBoxes|emptyBoxes):/.test(w))).toBe(false)
+  })
+
+  it('says where the AI put in rests or held notes, and how many values it judged', () => {
+    const r = markedToRecognition(answer(full), layout)
+    expect(r.warnings).toContain('aiInserted:2')
+    expect(r.warnings).toContain('aiRhythm:10')
+  })
+})
+
+describe('the answer form', () => {
+  it('lists every column and box for the AI to fill in, in order', () => {
+    const layout = layoutFromDetection(detection())!
+    const form = answerForm(layout).split(',\n').map((l) => JSON.parse(l))
+    expect(form).toHaveLength(10)
+    expect(form[0]).toEqual({ id: 1, notes: [{ string: 2, text: '' }, { string: 3, text: '' }, { string: 4, text: '' }, { string: 6, text: '' }] })
+    expect(form[9]).toEqual({ id: 10, notes: [{ string: 6, text: '' }] })
+    const prompt = buildMarkedPrompt(layout, { language: 'en' })
+    expect(prompt).toContain('ANSWER FORM')
+    expect(prompt).toContain('{"id":1,"notes":[{"string":2,"text":""},{"string":3,"text":""},{"string":4,"text":""},{"string":6,"text":""}]}')
+    expect(prompt).toContain('In a chord column you may add')
+  })
+
+  it('holds only the columns of the line of music sent', () => {
+    const layout = layoutFromDetection(detection())!
+    const part = subLayout(layout, { measures: [2], columns: [8, 9, 10], y0: 0, y1: 200 } as never)
+    expect(answerForm(part).split(',\n').map((l) => JSON.parse(l).id)).toEqual([8, 9, 10])
   })
 })

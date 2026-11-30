@@ -201,6 +201,10 @@ const zhTW = {
     },
     original: '原圖', result: '辨識結果', detected: '辨識為 {{type}}', measures: '{{count}} 個小節',
     check: {
+      unreadBoxes: '偵測預覽的 {{count}} 個框 AI 沒有讀出數字（第 {{list}} 小節），先保留為 X，請對照原圖改成正確數字',
+      emptyBoxes: 'AI 判斷偵測預覽的 {{count}} 個框裡不是數字，已略過（第 {{list}} 小節），請對照原圖確認',
+      aiInserted: 'AI 在第 {{list}} 小節加了偵測預覽沒有的休止符或延音，請對照原圖確認',
+      aiRhythm: '{{count}} 個音的長短是 AI 判斷的（譜上沒量到符桿）',
       uncertainString: '有 {{count}} 個數字在高對比圖上落在兩條弦之間，無法確定是哪一弦，請對照原圖',
       chordAdded: 'AI 在和弦欄補上了 {{count}} 個偵測時漏框的數字，請對照原圖確認',
       grace: '略過 {{count}} 個倚音（裝飾小音符，不佔拍子；這一版還不支援）',

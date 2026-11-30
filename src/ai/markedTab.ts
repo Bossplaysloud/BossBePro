@@ -261,6 +261,14 @@ export interface MarkedAnswer {
   warnings: string[]
 }
 
+/**
+ * The answer form: every column and every box the app found, with the text left empty, for the AI
+ * to fill in rather than write its own list (so no box is left out or moved).
+ */
+export function answerForm(layout: MarkedLayout): string {
+  return layout.columns.map((c) => JSON.stringify({ id: c.id, notes: c.boxes.map((b) => ({ string: b.string, text: '' })) })).join(',\n')
+}
+
 /** `chart`: a reference chart of standard symbols is printed under the music on the image. */
 export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW' | 'en'; context?: string; chart?: boolean }) {
   const lang = opts.language === 'zh-TW' ? 'Traditional Chinese (繁體中文)' : 'English'
@@ -297,6 +305,11 @@ export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW
     '',
     'Measures (number: its columns):',
     measures,
+    '',
+    'ANSWER FORM for "columns": every column and box above, in order. Fill it in: answer "columns" with exactly these entries — the same ids, the same strings, in the same order, none left out, none moved, none merged — putting what is written in each box into its "text" and adding "technique" and "marks" to each. Keep "" only where the box really holds no fret number.' + (layout.columns.some(isChordColumn) ? ' In a chord column you may add, after its entries, a number inside the dashed box that has no box of its own.' : ''),
+    '[',
+    answerForm(layout),
+    ']',
     '',
     `Write warnings in ${lang}.`,
   ]
@@ -410,6 +423,13 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   const reflowed: number[] = []
   const wrong: number[] = []
   let added = 0 // numbers the AI added in chord columns
+  // Where the result differs from the detection preview, for the list shown with the result.
+  const unreadAt = new Set<number>() // measures with boxes the AI did not read (kept as "x")
+  let unreadCount = 0
+  const emptyAt = new Set<number>() // measures with boxes the AI said hold no number (left out)
+  let emptyCount = 0
+  const insertedAt = new Set<number>() // measures where the AI put in rests or held notes
+  let aiRhythm = 0 // played columns whose value the AI gave (no stem measured)
   // Every played column in order, to join notes by the arcs and slides the app measured.
   const sequence: { column: number; notes: RecognizedTabNote[]; grace?: boolean }[] = []
   const edges: { index: number; no: number; have: number; total: number; out: { beats: RecognizedBeat[] }; retime: (bs: RecognizedBeat[]) => RecognizedBeat[] | null; fill: (bs: RecognizedBeat[]) => RecognizedBeat[] | null }[] = []
@@ -425,11 +445,32 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
     const columnEvent = (id: number, e?: MarkedAnswer['measures'][number]['events'][number]): Ev | null => {
       const col = layout.columns[id - 1]
       const read = notesOf.get(id) ?? []
+      // Every box the app found stays: the AI only says what is in it. A box the AI said holds no
+      // number ("" or a rest sign) is left out; one it gave no answer for, or an answer that is not
+      // a number, stays as an "x" to be checked against the original (listed in the warnings).
+      const rest = read.some((n) => /^rest$/i.test(n.text.trim()))
+      const empty: number[] = []
+      const unread: number[] = []
       const tab = col.boxes.flatMap(({ string }) => {
         const r = read.find((n) => n.string === string)
         const note = r ? readNote(string, r.text, r.technique, r.marks) : null
-        return note ? [note] : []
+        if (note) return [note]
+        if (r && (!r.text.trim() || /^rest$/i.test(r.text.trim()))) empty.push(string)
+        else unread.push(string)
+        return []
       })
+      // All of a column's boxes said to be a rest, or nothing to read: as the AI said.
+      const keepUnread = unread.length > 0 && !(rest && !tab.length)
+      if (keepUnread) {
+        tab.push(...unread.map((string): RecognizedTabNote => ({ string, fret: null, dead: true, tie: false, techniques: [] })))
+        tab.sort((a, b) => a.string - b.string)
+        unreadAt.add(m.no)
+        unreadCount += unread.length
+      }
+      if (empty.length && (tab.length || !rest)) {
+        emptyAt.add(m.no)
+        emptyCount += empty.length
+      }
       // A chord: numbers the AI read inside the dashed column box on strings the app did not box.
       if (isChordColumn(col)) {
         const extra = read.flatMap((r) => {
@@ -444,7 +485,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
         }
       }
       // A rest sign boxed as a number: a rest of the value the AI gave it.
-      if (!tab.length && read.some((n) => /^rest$/i.test(n.text.trim()))) return { beat: { ...blankBeat(e?.duration ?? '4'), dotted: !!e?.dotted }, x: col.x, known: !!e }
+      if (!tab.length && rest) return { beat: { ...blankBeat(e?.duration ?? '4'), dotted: !!e?.dotted }, x: col.x, known: !!e }
       if (!tab.length) return null
       last = tab
       sequence.push({ column: id, notes: tab, ...(col.grace ? { grace: true } : {}) })
@@ -454,6 +495,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
       const r = col.rhythm
       if (r && !r.noStem) return { beat: { ...blankBeat(String(r.duration) as RecognizedBeat['duration']), dotted: r.dotted, tuplet: decideTuplet(r.tuplet ?? (r.triplet ? 3 : 0), e), tab }, x: col.x, known: true, measured: true }
       // A tuplet bracket measured in the staff above decides whether the note is a tuplet.
+      if (e) aiRhythm++
       return { beat: { ...blankBeat(e?.duration ?? '8'), dotted: !!e?.dotted, tuplet: decideTuplet(colTuplet(col), e), tab }, x: col.x, known: !!e }
     }
     for (const e of answer?.events ?? []) {
@@ -469,8 +511,10 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
         const ev = columnEvent(e.column, e)
         if (ev) events.push(ev)
       } else if (e.type === 'tie' && last.length) {
+        insertedAt.add(m.no)
         events.push({ beat: { ...blankBeat(e.duration), dotted: e.dotted, tuplet: aiTuplet(e), tab: last.map((n) => ({ ...n, tie: true, techniques: [] })) }, x: null, known: true })
       } else if (e.type === 'rest') {
+        insertedAt.add(m.no)
         events.push({ beat: { ...blankBeat(e.duration), dotted: e.dotted, tuplet: aiTuplet(e) }, x: null, known: true })
       }
     }
@@ -594,6 +638,11 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   const unsure = layout.columns.flatMap((c) => c.boxes.filter((b) => b.uncertain && notesOf.get(c.id)?.some((n) => n.string === b.string && n.text.trim())))
   if (unsure.length) warnings.push(`uncertainString:${unsure.length}`)
   if (added) warnings.push(`chordAdded:${added}`)
+  const list = (set: Set<number>) => [...set].sort((a, b) => a - b).join(', ')
+  if (unreadCount) warnings.push(`unreadBoxes:${unreadCount}:${list(unreadAt)}`)
+  if (emptyCount) warnings.push(`emptyBoxes:${emptyCount}:${list(emptyAt)}`)
+  if (insertedAt.size) warnings.push(`aiInserted:${list(insertedAt)}`)
+  if (aiRhythm) warnings.push(`aiRhythm:${aiRhythm}`)
   if (reflowed.length) warnings.push(`reflowed:${reflowed.join(', ')}`)
   if (wrong.length) warnings.push(`lengthWrong:${wrong.join(', ')}`)
   return {

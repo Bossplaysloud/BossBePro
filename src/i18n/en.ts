@@ -205,6 +205,10 @@ const en: Shape<typeof zhTW> = {
     },
     original: 'Original', result: 'Result', detected: 'Recognized as {{type}}', measures: '{{count}} bars',
     check: {
+      unreadBoxes: 'The AI did not read {{count}} boxes from the detection preview (bars {{list}}); they are kept as X — change them to the right numbers from the original',
+      emptyBoxes: 'The AI said {{count}} boxes from the detection preview hold no number; they were left out (bars {{list}}) — check against the original',
+      aiInserted: 'The AI added rests or held notes not in the detection preview in bars {{list}} — check against the original',
+      aiRhythm: 'The length of {{count}} notes was judged by the AI (no stem measured on the sheet)',
       uncertainString: '{{count}} numbers sit between two lines on the high-contrast image; their string is uncertain — check against the original',
       chordAdded: 'The AI added {{count}} numbers in chord columns that detection had not boxed — check against the original',
       grace: '{{count}} grace notes were left out (they take no time; not supported yet)',

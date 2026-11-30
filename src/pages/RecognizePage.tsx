@@ -876,8 +876,14 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
 
   // Warnings from the app's own checks arrive as "code:value".
   const warnings = final.warnings.map((w) => {
-    const m = /^(unreadable|columns|tuplets|reflowed|lengthWrong|grace|uncertainString|chordAdded):(.*)$/.exec(w)
+    const m = /^(unreadable|columns|tuplets|reflowed|lengthWrong|grace|uncertainString|chordAdded|unreadBoxes|emptyBoxes|aiInserted|aiRhythm):(.*)$/.exec(w)
     if (!m) return w
+    // "count:bars" — how many, and in which bars.
+    if (m[1] === 'unreadBoxes' || m[1] === 'emptyBoxes') {
+      const [count, list] = m[2].split(/:(.*)/)
+      return t(`ai.check.${m[1]}`, { count: Number(count), list })
+    }
+    if (m[1] === 'aiInserted') return t('ai.check.aiInserted', { list: m[2] })
     return m[1] === 'reflowed' || m[1] === 'lengthWrong' ? t(`ai.check.${m[1]}`, { list: m[2] }) : t(m[1] === 'unreadable' ? 'ai.unreadable' : `ai.check.${m[1]}`, { count: Number(m[2]) })
   })
   const tex = useMemo(() => {
