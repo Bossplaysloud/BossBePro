@@ -14,6 +14,7 @@ import { ChartPreview } from '../components/ChordChartWorkspace'
 import { CropBox } from '../components/CropBox'
 import { MaskBox } from '../components/MaskBox'
 import { BrushBox } from '../components/BrushBox'
+import { RhythmFixPanel, type MeasureImage } from '../components/RhythmFixPanel'
 import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { JianpuView } from '../components/Jianpu'
@@ -31,7 +32,7 @@ import { isChordChartContent } from '../music/chordChart'
 import { KEYS, transposeKey } from '../music/chords'
 import { noteName } from '../music/instruments'
 import { isMelodyContent, numberedBase } from '../music/melody'
-import { TIME_SIGNATURES } from '../music/rhythm'
+import { TIME_SIGNATURES, type Content } from '../music/rhythm'
 import { isTabContent } from '../music/tab'
 import { isImageSheetContent } from '../music/imageSheet'
 
@@ -147,6 +148,50 @@ const TS_SCHEMA = {
   properties: { timeSignature: { type: 'string', description: 'e.g. "4/4"; "" when none is printed' } },
 }
 
+/** A whole image, at most 1600 px wide. */
+async function wholeImage(blob: Blob): Promise<HTMLCanvasElement> {
+  const img = await createImageBitmap(blob)
+  const k = Math.min(1, 1600 / img.width)
+  const out = document.createElement('canvas')
+  out.width = Math.round(img.width * k)
+  out.height = Math.round(img.height * k)
+  out.getContext('2d')!.drawImage(img, 0, 0, out.width, out.height)
+  img.close()
+  return out
+}
+
+/** A measure cut from its image with some of its neighbours, a red box round it, about 900–1600 px wide. */
+async function measureCrop(blob: Blob, b: MeasureBox): Promise<HTMLCanvasElement> {
+  const img = await createImageBitmap(blob)
+  const w = b.x1 - b.x0
+  const x0 = Math.max(0, b.x0 - w * 0.35)
+  const x1 = Math.min(img.width, b.x1 + w * 0.35)
+  const y0 = Math.max(0, b.y0)
+  const y1 = Math.min(img.height, b.y1)
+  const k = Math.min(Math.max(900 / (x1 - x0), 1), 1600 / (x1 - x0), 4)
+  const out = document.createElement('canvas')
+  out.width = Math.round((x1 - x0) * k)
+  out.height = Math.round((y1 - y0) * k)
+  const ctx = out.getContext('2d')!
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, out.width, out.height)
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height)
+  img.close()
+  ctx.strokeStyle = '#e53935'
+  ctx.lineWidth = Math.max(3, out.width / 300)
+  ctx.strokeRect((b.x0 - x0) * k, 2, w * k, out.height - 4)
+  return out
+}
+
+/** Where a measure is printed on its image (pixels of the image sent to the AI). */
+interface MeasureBox {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
 /** Small preview of the rotated, cropped image. */
 function thumbnail(p: PageItem) {
   const c = prepared(p)
@@ -172,7 +217,8 @@ export function RecognizePage() {
   const [editing, setEditing] = useState<string | null>(null)
   const [pdf, setPdf] = useState<{ doc: Awaited<ReturnType<typeof openPdf>>; page: number; preview: string } | null>(null)
   // Per-image results, kept across retries so a failure resumes where it stopped.
-  const [results, setResults] = useState<{ pageId: string; blob: Blob; url: string; recognition: Recognition }[]>([])
+  // `boxes`: where each of the image's measures is printed on it (for correcting one later), when measured.
+  const [results, setResults] = useState<{ pageId: string; blob: Blob; url: string; recognition: Recognition; boxes?: MeasureBox[] }[]>([])
   const [progress, setProgress] = useState({ index: 0, total: 0, elapsed: 0 })
   const [error, setError] = useState<string | null>(null)
   const [savingImages, setSavingImages] = useState(false)
@@ -354,12 +400,17 @@ export function RecognizePage() {
         }
         if (pageTs) context = [context, `The time signature is ${pageTs}${tsHint ? ' (set by the user)' : ' (read from the start of the music)'}: use it for every measure unless a change is printed at a measure.`].filter(Boolean).join('\n')
         let recognition: Recognition
+        let boxes: MeasureBox[] | undefined
         if (staff && detection) {
           // One request per staff, cut from the marked page and enlarged, so note heads, beams and
           // small marks are big enough to read.
           const marked = markStaffImage(enhancedCanvas(canvas), detection, staff)
           const k = marked.width / canvas.width
           const groups = staffGroups(detection, staff)
+          boxes = staff.measures.map((m) => {
+            const st = detection.staves[m.staff]
+            return { x0: m.x0, x1: m.x1, y0: st.lines[0] - st.spacing * 4, y1: st.lines[st.lines.length - 1] + st.spacing * 4 }
+          })
           const answers: StaffAnswer[] = []
           for (const g of groups) {
             const band = cropStaff(marked, g, k)
@@ -381,6 +432,10 @@ export function RecognizePage() {
           const marked = markImage(enhancedCanvas(canvas), detection, layout)
           const k = marked.width / canvas.width
           const groups = systemGroups(detection, layout)
+          boxes = layout.measures.map((m) => {
+            const g = groups.find((x) => x.measures.includes(m.no))
+            return { x0: m.x0, x1: m.x1, y0: g?.y0 ?? 0, y1: g?.y1 ?? canvas.height }
+          })
           const answers: MarkedAnswer[] = []
           for (const g of groups) {
             const band = groups.length > 1 ? cropBand(marked, g.y0 * k, g.y1 * k) : marked
@@ -400,7 +455,8 @@ export function RecognizePage() {
         if (pageTs) recognition = { ...recognition, timeSignature: pageTs, ...(tsReadHere ? { warnings: [...recognition.warnings, t('ai.tsRead', { ts: pageTs })] } : {}) }
         // The type the user picked wins over the AI's reading (later images are told it too).
         recognition = applyExpected(recognition, expected, (read) => t('ai.notationKept', { read: t(`sheetType.${read}`), chosen: t(`sheetType.${expected}`) }))
-        done.push({ pageId: page.id, blob, url: URL.createObjectURL(blob), recognition })
+        // Measure places are kept only when they match the measures read, one for one.
+        done.push({ pageId: page.id, blob, url: URL.createObjectURL(blob), recognition, ...(boxes && boxes.length === recognition.measures.length ? { boxes } : {}) })
         setResults([...done])
       }
       const merged = mergeRecognitions(done.map((d) => d.recognition), (n, w) => t('ai.imageWarning', { n, text: w }))
@@ -646,6 +702,7 @@ export function RecognizePage() {
         <Review
           result={merged}
           images={results.map((r) => r.url)}
+          sources={results.filter((r) => r.recognition.notation !== 'unknown').map((r) => ({ blob: r.blob, boxes: r.boxes, count: r.recognition.measures.length }))}
           boundaries={results
             .filter((r) => r.recognition.notation !== 'unknown')
             .map((r) => r.recognition.measures.length)
@@ -730,9 +787,11 @@ function SaveImagesDialog({ open, onClose, onSave }: { open: boolean; onClose: (
   )
 }
 
-function Review({ result, images, boundaries, onRetry, onCreate }: {
+function Review({ result, images, sources, boundaries, onRetry, onCreate }: {
   result: Recognition
   images: string[] // object URLs of the cropped images, in order
+  /** The images read, with where each of their measures is printed (when measured) and how many there are. */
+  sources: { blob: Blob; boxes?: MeasureBox[]; count: number }[]
   boundaries: number[] // bar indexes where images 2…n start
   onRetry: () => void
   onCreate: (s: ImportedSheet, sectionId: string | null) => Promise<void>
@@ -748,6 +807,13 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
   const [tidyOpen, setTidyOpen] = useState(false)
   // Tidied content, valid only for the conversion it was made from (changing key/tuning reconverts).
   const [tidied, setTidied] = useState<{ from: ImportedSheet['content']; content: ImportedSheet['content'] } | null>(null)
+  // The conversion whose overlapping measures were removed (the measures then no longer match the images one for one).
+  const [removedFrom, setRemovedFrom] = useState<ImportedSheet['content'] | null>(null)
+  // Fixing the rhythm: the measure picked on the score, and the user's notes and highlights per measure for the AI.
+  const [fixing, setFixing] = useState(false)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [fixNotes, setFixNotes] = useState<Record<number, string>>({})
+  const [fixStrokes, setFixStrokes] = useState<Record<number, Stroke[]>>({})
 
   const imported = useMemo(() => {
     // Overrides are applied to the transcription and converted again (numbered notation depends on the key).
@@ -779,6 +845,22 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
     return null
   }, [final])
   const measures = 'measures' in final.content ? final.content.measures.length : 0
+  const overlapsRemoved = removedFrom !== null && removedFrom === converted.content
+  const canFix = !!tex && measures > 0
+  const fixContent = (next: Content) => setTidied({ from: converted.content, content: next as ImportedSheet['content'] })
+  // The measure's picture for the AI: cut out of its image with a red box round it when its place is
+  // known, else the whole image (when it can still be told which one).
+  const loadImage = async (m: number): Promise<MeasureImage | null> => {
+    const total = sources.reduce((t, x) => t + x.count, 0)
+    if (overlapsRemoved || total !== measures) return sources.length === 1 ? { canvas: await wholeImage(sources[0].blob), measureNo: m + 1 } : null
+    let page = 0
+    let local = m
+    while (page < sources.length && local >= sources[page].count) local -= sources[page++].count
+    const src = sources[page]
+    if (!src) return null
+    const box = src.boxes?.[local]
+    return box ? { canvas: await measureCrop(src.blob, box) } : { canvas: await wholeImage(src.blob), measureNo: local + 1 }
+  }
   const noop = () => {}
 
   return (
@@ -832,9 +914,15 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
             </label>
           </div>
           <div className="tidy-callout">
-            <span className="small">{tidied && tidied.from === converted.content ? t('tidy.applied') : t('tidy.reviewHint')}</span>
+            <span className="small">{overlapsRemoved ? t('tidy.applied') : t('tidy.reviewHint')}</span>
             <button className="btn" onClick={() => setTidyOpen(true)}>{t('tidy.button')}</button>
           </div>
+          {canFix && (
+            <div className="tidy-callout">
+              <span className="small">{fixing ? t('fix.pickHint') : t('fix.hint')}</span>
+              <button className="btn" aria-pressed={fixing} onClick={() => (setFixing(!fixing), setPicked((p) => p ?? 0))}>{t('fix.button')}</button>
+            </div>
+          )}
           <p className="muted small" style={{ margin: 0 }}>{t('ai.reviewHint')}</p>
           <div className="row">
             <button className="btn" onClick={onRetry} disabled={busy}>{t('ai.retry')}</button>
@@ -844,8 +932,25 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
             </button>
           </div>
         </div>
+        {fixing && canFix && picked !== null && picked < measures && (
+          <div className="panel">
+            <RhythmFixPanel
+              content={final.content as Content}
+              kind={final.type === 'tab' ? 'tab' : 'staff'}
+              measure={picked}
+              timeSignature={final.timeSignature}
+              loadImage={loadImage}
+              note={fixNotes[picked] ?? ''}
+              onNote={(text) => setFixNotes((n) => ({ ...n, [picked]: text }))}
+              strokes={fixStrokes[picked] ?? []}
+              onStrokes={(st) => setFixStrokes((x) => ({ ...x, [picked]: st }))}
+              onChange={fixContent}
+              onMeasure={setPicked}
+            />
+          </div>
+        )}
         {tex ? (
-          <ScoreView key={tex} tex={tex} visible profile={final.type === 'tab' ? 'tab' : 'score'} range={[0, 0]} onMeasureClick={noop} onApi={noop} onBeat={noop} onStatus={noop} />
+          <ScoreView key={tex} tex={tex} visible profile={final.type === 'tab' ? 'tab' : 'score'} range={fixing && picked !== null ? [picked, picked + 1] : [0, 0]} onMeasureClick={fixing ? setPicked : noop} onApi={noop} onBeat={noop} onStatus={noop} />
         ) : isMelodyContent(final.content) ? (
           <JianpuView content={final.content} base={numberedBase(final.tuning, final.key)} keyName={final.key} timeSignature={final.timeSignature} tempo={final.tempo} title={final.title} range={[0, 0]} playing={null} onMeasureClick={noop} />
         ) : isChordChartContent(final.content) ? (
@@ -874,8 +979,9 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
           onClose={() => setTidyOpen(false)}
           content={final.content}
           timeSignature={final.timeSignature}
-          overlaps={tidied ? undefined : boundaries}
-          onApply={(c) => setTidied({ from: converted.content, content: c })}
+          overlaps={overlapsRemoved ? undefined : boundaries}
+          overlapsOnly
+          onApply={(c) => (setTidied({ from: converted.content, content: c }), setRemovedFrom(converted.content))}
         />
       )}
     </div>

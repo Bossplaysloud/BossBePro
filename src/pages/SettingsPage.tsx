@@ -185,6 +185,7 @@ export function SettingsPage() {
       <section className="panel">
         <h2>{t('settings.about')}</h2>
         <p className="muted small" style={{ margin: 0 }}>{t('settings.credits')}</p>
+        <p className="muted small" style={{ margin: '8px 0 0' }}>{t('settings.version', { version: __APP_VERSION__ })}</p>
       </section>
       {restore.dialog}
     </div>

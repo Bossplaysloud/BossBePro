@@ -6,6 +6,7 @@ import { BrandName } from './components/BrandName'
 import { Icon } from './components/Icon'
 import { Sidebar } from './components/Sidebar'
 import { ToastProvider } from './components/Toast'
+import { UpdatePrompt } from './components/UpdatePrompt'
 import { requestPersistentStorage } from './db/db'
 import { useSidebarHidden } from './lib/settings'
 import { DashboardPage } from './pages/DashboardPage'
@@ -73,6 +74,7 @@ function Shell() {
         </Suspense>
       </main>
       <BackupReminder />
+      <UpdatePrompt />
     </div>
   )
 }

@@ -15,15 +15,19 @@ interface ContentProps<C extends Content> {
   timeSignature: [number, number]
   /** Measure indexes where images 2…n start, when the content came from several images. */
   overlaps?: number[]
+  /** Only the "remove overlapping measures" rule (the recognition result page). */
+  overlapsOnly?: boolean
   onApply: (next: C) => void
 }
 
 /** Lets the user clean up a transcription: each rule shows how many places it would change. */
-export function TidyDialog<C extends Content>({ open, onClose, content, timeSignature, overlaps, onApply }: ContentProps<C>) {
+export function TidyDialog<C extends Content>({ open, onClose, content, timeSignature, overlaps, overlapsOnly, onApply }: ContentProps<C>) {
   const { t } = useTranslation()
   const toast = useToast()
-  const [rules, setRules] = useState<Record<Rule, boolean>>({ overlaps: true, chords: true, techniques: true, emptyEdges: true })
-  const [length, setLength] = useState<LengthFix>('smart')
+  const [rules, setRules] = useState<Record<Rule, boolean>>(
+    overlapsOnly ? { overlaps: true, chords: false, techniques: false, emptyEdges: false } : { overlaps: true, chords: true, techniques: true, emptyEdges: true },
+  )
+  const [length, setLength] = useState<LengthFix>(overlapsOnly ? 'none' : 'smart')
 
   const options = (only?: Rule | 'length'): TidyOptions => ({
     overlaps: (only ? only === 'overlaps' : rules.overlaps) ? overlaps : undefined,
@@ -50,7 +54,7 @@ export function TidyDialog<C extends Content>({ open, onClose, content, timeSign
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, content, timeSignature, overlaps, length])
 
-  const total = counts ? (overlaps?.length ? counts.overlaps : 0) + counts.chords + counts.techniques + counts.emptyEdges + counts.length : 0
+  const total = counts ? (overlaps?.length ? counts.overlaps : 0) + (overlapsOnly ? 0 : counts.chords + counts.techniques + counts.emptyEdges + counts.length) : 0
 
   const apply = () => {
     const { content: next, report } = tidyContent(content, timeSignature, options())
@@ -95,6 +99,8 @@ export function TidyDialog<C extends Content>({ open, onClose, content, timeSign
       {counts && (
         <div className="stack" style={{ gap: 8 }}>
           {overlaps?.length ? ruleRow('overlaps', counts.overlaps) : null}
+          {!overlapsOnly && (
+          <>
           <div className="choice tidy-rule">
             <span style={{ flex: 1 }}>
               <strong>{t('tidy.rule.length')}</strong>
@@ -109,6 +115,8 @@ export function TidyDialog<C extends Content>({ open, onClose, content, timeSign
           {ruleRow('chords', counts.chords)}
           {ruleRow('techniques', counts.techniques)}
           {ruleRow('emptyEdges', counts.emptyEdges)}
+          </>
+          )}
         </div>
       )}
       <p className="muted small" style={{ margin: 0 }}>{t('tidy.undoHint')}</p>
