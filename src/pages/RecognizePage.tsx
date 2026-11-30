@@ -876,10 +876,10 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
 
   // Warnings from the app's own checks arrive as "code:value".
   const warnings = final.warnings.map((w) => {
-    const m = /^(unreadable|columns|tuplets|reflowed|lengthWrong|grace|uncertainString|chordAdded|unreadBoxes|emptyBoxes|aiInserted|aiRhythm):(.*)$/.exec(w)
+    const m = /^(unreadable|columns|tuplets|reflowed|lengthWrong|grace|uncertainString|chordAdded|unreadBoxes|emptyBoxes|shiftedBoxes|aiInserted|aiRhythm):(.*)$/.exec(w)
     if (!m) return w
     // "count:bars" — how many, and in which bars.
-    if (m[1] === 'unreadBoxes' || m[1] === 'emptyBoxes') {
+    if (m[1] === 'unreadBoxes' || m[1] === 'emptyBoxes' || m[1] === 'shiftedBoxes') {
       const [count, list] = m[2].split(/:(.*)/)
       return t(`ai.check.${m[1]}`, { count: Number(count), list })
     }

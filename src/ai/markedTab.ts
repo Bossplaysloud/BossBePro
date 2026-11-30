@@ -429,6 +429,8 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   const emptyAt = new Set<number>() // measures with boxes the AI said hold no number (left out)
   let emptyCount = 0
   const insertedAt = new Set<number>() // measures where the AI put in rests or held notes
+  const shiftedAt = new Set<number>() // measures where the AI's number was one string off a box
+  let shiftedCount = 0
   let aiRhythm = 0 // played columns whose value the AI gave (no stem measured)
   // Every played column in order, to join notes by the arcs and slides the app measured.
   const sequence: { column: number; notes: RecognizedTabNote[]; grace?: boolean }[] = []
@@ -451,6 +453,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
       const rest = read.some((n) => /^rest$/i.test(n.text.trim()))
       const empty: number[] = []
       const unread: number[] = []
+      const usedNear = new Set<(typeof read)[number]>()
       const tab = col.boxes.flatMap(({ string }) => {
         const r = read.find((n) => n.string === string)
         const note = r ? readNote(string, r.text, r.technique, r.marks) : null
@@ -459,6 +462,19 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
         else unread.push(string)
         return []
       })
+      // The AI's number one string away from a box it left unread, on a string the app did not box
+      // in this column: the same number, put down on the next line. The box's string is kept.
+      for (const string of [...unread]) {
+        const near = read.find((n) => (n.string === string - 1 || n.string === string + 1) && !col.boxes.some((b) => b.string === n.string) && !usedNear.has(n))
+        const note = near ? readNote(string, near.text, near.technique, near.marks) : null
+        if (!note) continue
+        usedNear.add(near!)
+        tab.push(note)
+        unread.splice(unread.indexOf(string), 1)
+        shiftedAt.add(m.no)
+        shiftedCount++
+      }
+      tab.sort((a, b) => a.string - b.string)
       // All of a column's boxes said to be a rest, or nothing to read: as the AI said.
       const keepUnread = unread.length > 0 && !(rest && !tab.length)
       if (keepUnread) {
@@ -474,7 +490,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
       // A chord: numbers the AI read inside the dashed column box on strings the app did not box.
       if (isChordColumn(col)) {
         const extra = read.flatMap((r) => {
-          if (!Number.isInteger(r.string) || r.string < 1 || r.string > layout.strings || col.boxes.some((b) => b.string === r.string) || tab.some((n) => n.string === r.string)) return []
+          if (usedNear.has(r) || !Number.isInteger(r.string) || r.string < 1 || r.string > layout.strings || col.boxes.some((b) => b.string === r.string) || tab.some((n) => n.string === r.string)) return []
           const note = readNote(r.string, r.text, r.technique, r.marks)
           return note ? [note] : []
         })
@@ -641,6 +657,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   const list = (set: Set<number>) => [...set].sort((a, b) => a - b).join(', ')
   if (unreadCount) warnings.push(`unreadBoxes:${unreadCount}:${list(unreadAt)}`)
   if (emptyCount) warnings.push(`emptyBoxes:${emptyCount}:${list(emptyAt)}`)
+  if (shiftedCount) warnings.push(`shiftedBoxes:${shiftedCount}:${list(shiftedAt)}`)
   if (insertedAt.size) warnings.push(`aiInserted:${list(insertedAt)}`)
   if (aiRhythm) warnings.push(`aiRhythm:${aiRhythm}`)
   if (reflowed.length) warnings.push(`reflowed:${reflowed.join(', ')}`)

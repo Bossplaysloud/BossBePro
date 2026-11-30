@@ -211,7 +211,7 @@ describe('chords printed large, and strum arrows', () => {
    * A 6-line TAB (spacing 24) with digits 26 px tall (taller than the spacing: neighbours on
    * stacked strings touch), and a down-strum arrow through the chord's strings.
    */
-  function chordPage(opts: { chord: number[]; arrow?: boolean; measure?: boolean; singles: [number, number][] }): Gray {
+  function chordPage(opts: { chord: number[]; arrow?: boolean; measure?: boolean; split?: boolean; barArrow?: boolean; singles: [number, number][] }): Gray {
     const width = 800
     const height = 300
     const data = new Uint8Array(width * height).fill(255)
@@ -225,6 +225,21 @@ describe('chords printed large, and strum arrows', () => {
     }
     for (const string of opts.chord) digit(300, string)
     for (const [x, string] of opts.singles) digit(x, string)
+    // A number on the top line whose only stroke across the line lies on it: erasing the line cuts it
+    // into an upper and a lower half, together taller than the line spacing.
+    if (opts.split) {
+      for (let y = 46; y <= 58; y++) for (let x = 614; x <= 626; x++) set(x, y)
+      for (let y = 62; y <= 74; y++) for (let x = 614; x <= 626; x++) set(x, y)
+      for (let y = 59; y <= 61; y++) for (let x = 614; x <= 626; x++) set(x, y)
+    }
+    // An up-strum arrow from the bottom line to above the top line, its head above the TAB.
+    if (opts.barArrow) {
+      for (let y = 36; y <= 180; y++) for (let x = 360; x <= 361; x++) set(x, y)
+      for (let y = 30; y <= 44; y++) {
+        const half = Math.round(((y - 30) / 14) * 4)
+        for (let x = 360 - half; x <= 361 + half; x++) set(x, y)
+      }
+    }
     // A measure number printed just above the top line: only its lower part reaches the TAB's band.
     if (opts.measure) for (let y = 26; y <= 50; y++) for (let x = 440; x <= 452; x++) set(x, y, Math.abs(y - 38) < 5 && Math.abs(x - 446) < 3 ? 255 : 40)
     if (opts.arrow) {
@@ -260,6 +275,19 @@ describe('chords printed large, and strum arrows', () => {
     const { tab } = chordAt(chordPage({ chord: [1, 2, 3], measure: true, singles }))
     expect(tab.numbers.filter((n) => Math.abs((n.box.x0 + n.box.x1) / 2 - 446) < 12)).toEqual([])
     expect(tab.numbers.some((n) => n.string === 1 && Math.abs((n.box.x0 + n.box.x1) / 2 - 500) < 4)).toBe(true)
+  })
+
+  it('joins a number cut in two by the line it sits on, even when it is taller than the spacing', () => {
+    const { tab } = chordAt(chordPage({ chord: [1, 2, 3], split: true, singles }))
+    const at = tab.numbers.filter((n) => Math.abs((n.box.x0 + n.box.x1) / 2 - 620) < 8)
+    expect(at.map((n) => [n.string, n.box.y0, n.box.y1, !!n.small])).toEqual([[1, 46, 74, false]])
+  })
+
+  it('takes an arrow running past the top line for a strum, not a bar line with its number', () => {
+    const { tab, strings } = chordAt(chordPage({ chord: [1, 2, 3], barArrow: true, singles }))
+    expect(tab.barLines.some((b) => Math.abs(b - 360) < 5)).toBe(false)
+    expect(tab.strums?.map((a) => [Math.round(a.x), a.dir])).toEqual([[361, 'up']])
+    expect(strings).toEqual([1, 2, 3])
   })
 
   it('takes no arrow where there is none', () => {

@@ -206,6 +206,7 @@ const en: Shape<typeof zhTW> = {
     original: 'Original', result: 'Result', detected: 'Recognized as {{type}}', measures: '{{count}} bars',
     check: {
       unreadBoxes: 'The AI did not read {{count}} boxes from the detection preview (bars {{list}}); they are kept as X — change them to the right numbers from the original',
+      shiftedBoxes: 'The AI read {{count}} numbers one string away from their box (bars {{list}}); they were put on the box\'s string from the detection preview — check against the original',
       emptyBoxes: 'The AI said {{count}} boxes from the detection preview hold no number; they were left out (bars {{list}}) — check against the original',
       aiInserted: 'The AI added rests or held notes not in the detection preview in bars {{list}} — check against the original',
       aiRhythm: 'The length of {{count}} notes was judged by the AI (no stem measured on the sheet)',

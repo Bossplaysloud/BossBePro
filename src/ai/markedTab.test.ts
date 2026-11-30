@@ -405,6 +405,25 @@ describe('the result keeps every box of the detection preview', () => {
     expect(r.warnings.some((w) => w.startsWith('unreadBoxes'))).toBe(false)
   })
 
+  it("puts the AI's number one string off a box it left empty on the box's string", () => {
+    const a = answer(full)
+    // c2 has one box, on string 6: the AI read its 3 on string 5.
+    a.columns[1].notes = [{ string: 5, text: '3', technique: 'none' }]
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats[1].tab.map((n) => [n.string, n.fret, n.dead])).toEqual([[6, 3, false]])
+    expect(r.warnings).toContain('shiftedBoxes:1:1')
+    expect(r.warnings.some((w) => w.startsWith('unreadBoxes'))).toBe(false)
+  })
+
+  it('does not take a neighbouring string that has a box of its own, nor add it twice in a chord', () => {
+    const a = answer(full)
+    // c1 boxes strings 2, 3, 4, 6: string 4 unread; the AI's string 5 (no box) is used for it, once.
+    a.columns[0].notes = a.columns[0].notes.filter((n) => n.string !== 4).concat({ string: 5, text: '5', technique: 'none' })
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats[0].tab.map((n) => [n.string, n.fret])).toEqual([[2, 3], [3, 4], [4, 5], [6, 3]])
+    expect(r.warnings.some((w) => w.startsWith('chordAdded'))).toBe(false)
+  })
+
   it('a rest sign boxed as a number stays a rest, without a warning', () => {
     const a = answer(full)
     a.columns[3].notes = [{ string: 3, text: 'rest', technique: 'none' }]

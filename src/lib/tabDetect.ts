@@ -1010,7 +1010,10 @@ function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, 
   })
   pieces.splice(0, pieces.length, ...cutPieces.flat())
   // Erasing a line can cut a digit whose stroke lies on it into an upper and a lower half: join
-  // pieces that overlap horizontally and nearly touch across a line.
+  // pieces that overlap horizontally and nearly touch across a line, up to the height of a whole
+  // digit (printed digits may be taller than the line spacing).
+  const wholeHeight = median(pieces.map((b) => b.y1 - b.y0 + 1).filter((v) => v >= spacing * 0.6 && v <= spacing * 1.5))
+  const joinHeight = wholeHeight ? Math.max(spacing * 1.05, Math.min(spacing * 1.4, wholeHeight * 1.15)) : spacing * 1.05
   pieces.sort((a, b) => a.y0 - b.y0)
   for (let i = 0; i < pieces.length; i++) {
     for (let j = i + 1; j < pieces.length; j++) {
@@ -1018,7 +1021,7 @@ function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, 
       const b = pieces[j]
       const overlapX = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + 1
       const gapY = b.y0 - a.y1 - 1
-      if (overlapX >= Math.min(a.x1 - a.x0, b.x1 - b.x0) * 0.5 && gapY >= -thick - 2 && gapY <= thick + 2 && Math.max(a.y1, b.y1) - a.y0 + 1 <= spacing * 1.05 && lines.some((ly) => ly >= Math.min(a.y1, b.y0) - thick - 1 && ly <= Math.max(a.y1, b.y0) + thick + 1)) {
+      if (overlapX >= Math.min(a.x1 - a.x0, b.x1 - b.x0) * 0.5 && gapY >= -thick - 2 && gapY <= thick + 2 && Math.max(a.y1, b.y1) - a.y0 + 1 <= joinHeight && lines.some((ly) => ly >= Math.min(a.y1, b.y0) - thick - 1 && ly <= Math.max(a.y1, b.y0) + thick + 1)) {
         pieces[i] = { x0: Math.min(a.x0, b.x0), y0: a.y0, x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) }
         pieces.splice(j, 1)
         j = i
@@ -1098,7 +1101,8 @@ function findStrums(g: Gray, lines: number[], spacing: number, x0: number, x1: n
     while (j + 1 < runs.length && runs[j + 1]) j++
     const width = j - i + 1
     if (width <= Math.max(2, sp * 0.25)) {
-      const mid = runs[Math.floor((i + j) / 2)]!
+      // The shaft: the longest run in the group (an anti-aliased line may break in one column).
+      const mid = runs.slice(i, j + 1).reduce((a, b) => (b!.y1 - b!.y0 > a!.y1 - a!.y0 ? b : a))!
       const xa = left + i
       const xb = left + j
       const cx = (xa + xb) / 2
@@ -1110,13 +1114,16 @@ function findStrums(g: Gray, lines: number[], spacing: number, x0: number, x1: n
         let miss = 0
         for (let t = 0; t <= sp * 0.9; t++) {
           const y = end + step * t
-          // On a TAB line the ink runs on along the line: those rows say nothing.
-          if (lines.some((ly) => Math.abs(y - ly) <= Math.max(2, sp * 0.1))) continue
           let l = 0
           while (l <= sp && dark(xa - 1 - l, y)) l++
           let r = 0
           while (r <= sp && dark(xb + 1 + r, y)) r++
-          if (Math.max(l, r) > sp * 0.6) return 0 // a beam or a number beside it
+          // On a TAB line the ink runs on along the line: that row says nothing (a small head may
+          // lie right across a line, so the rows beside it still count).
+          if (Math.max(l, r) > sp * 0.6) {
+            if (lines.some((ly) => Math.abs(y - ly) <= Math.max(2, sp * 0.1))) continue
+            return 0 // a beam or a number beside it
+          }
           const e = Math.min(l, r)
           // Past the head's base the ink falls back to the bare line (one thin row is let through).
           const peak = Math.max(0, ...reachAt.map((p) => p.e))
@@ -1129,7 +1136,7 @@ function findStrums(g: Gray, lines: number[], spacing: number, x0: number, x1: n
         const tip = reachAt.find((p) => p.e >= 1)!.t
         const full = reachAt.find((p) => p.e >= reach * 0.8)!.t
         const wide = reachAt.filter((p) => p.e >= sp * 0.12).length
-        return wide >= Math.max(3, sp * 0.18) && full - tip >= Math.max(3, sp * 0.15) ? reach : 0
+        return wide >= Math.max(3, sp * 0.18) && full - tip >= Math.max(2, sp * 0.15) ? reach : 0
       }
       const up = head(mid.y0, 1)
       const down = head(mid.y1, -1)
@@ -1607,8 +1614,13 @@ export function detectTab(input: Gray, opts: { strokes?: MarkedStroke[]; strings
     // goes on below the TAB; a bar line stops at the bottom line (or joins another staff).
     staff.barLines = findBarLines(g, top, bottom, s.x0, s.x1, s.lines, s.spacing, groups.flatMap((o) => (o === s ? [] : [o.lines[0], o.lines[o.lines.length - 1]])), false)
     // Strum arrows are taken out first: they are neither numbers nor stems.
-    const strums = findStrums(g, s.lines, s.spacing, s.x0, s.x1, staff.barLines)
-    if (strums.length) staff.strums = strums
+    // (Looked for everywhere: an arrow whose shaft spans the lines passes for a bar line, its head
+    // for a measure number printed on it. Such a "bar line" is dropped.)
+    const strums = findStrums(g, s.lines, s.spacing, s.x0, s.x1, [])
+    if (strums.length) {
+      staff.strums = strums
+      staff.barLines = staff.barLines.filter((b) => !strums.some((a) => Math.abs(a.x - b) <= Math.max(3, a.head * 0.5)))
+    }
     const arrowInk = strums.map((a) => ({ x0: Math.floor(a.x - a.head), y0: a.y0 - 1, x1: Math.ceil(a.x + a.head), y1: a.y1 + 1 }))
     // The "TAB" clef letters stand right after the start of each line.
     const found = findNumberBoxes(g, s.lines, s.spacing, s.x0, s.x1, staff.barLines, arrowInk).filter((b) => (b.x0 + b.x1) / 2 > s.x0 + s.spacing * 2.2)
