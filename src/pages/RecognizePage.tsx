@@ -26,6 +26,7 @@ import { createImageSheet, createSheet, updateSheet } from '../db/repo'
 import { blobToBase64, canvasToJpeg, cropAndScale, decodeImage, openPdf, renderPdfPage, rotate, type CropRect, type Rotation } from '../lib/image'
 import { findSystems } from '../lib/systems'
 import { applyEdits, type DetectEdit, type EditKind } from '../lib/detectEdits'
+import { withSymbolChart } from '../lib/symbolChart'
 import { detectCanvas, deskewWithAngle, drawDetection, enhancedCanvas, markedRows, turnStroke, type DetectHints, type Stroke } from '../lib/tabDetectView'
 import { melodyToAlphaTex, tabToAlphaTex } from '../music/alphatex'
 import { isChordChartContent } from '../music/chordChart'
@@ -57,6 +58,8 @@ interface PageItem {
   strokes: Stroke[]
   /** Taps on the detection preview: numbers, rests and bar lines added, wrong marks taken away. Same frame as `crop`. */
   edits: { kind: EditKind; x: number; y: number }[]
+  /** No TAB could be found and the user chose to let the AI read the whole image anyway. */
+  aiFallback?: boolean
 }
 
 /** The rotated image with its masked areas painted white. */
@@ -193,6 +196,10 @@ export function RecognizePage() {
   const [detected, setDetected] = useState<{ url: string; tabs: number; bars: number; numbers: number; uncertain: number; staves: number; measures: number; angle: number } | null>(null)
   // The tool for adding to the detection on the preview (null: just looking).
   const [editTool, setEditTool] = useState<EditKind | null>(null)
+  // The image recognition stopped at because no usable TAB was found on it (the user can help, or let the AI read it).
+  const [noTab, setNoTab] = useState<string | null>(null)
+  // Start recognizing again once the pages state has the user's choice (set by "let the AI read it").
+  const [rerun, setRerun] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const thumbs = useMemo(() => new Map(pages.map((p) => [p.id, thumbnail(p)])), [pages])
   const editingPage = pages.find((p) => p.id === editing) ?? null
@@ -310,6 +317,20 @@ export function RecognizePage() {
 
   useEffect(() => setDetected(null), [editing])
 
+  // Stopped for want of a TAB: show the detection preview of that image (after switching images clears the last one).
+  useEffect(() => {
+    const p = noTab && editing === noTab ? pages.find((x) => x.id === noTab) : undefined
+    if (p) showDetection(p)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noTab, editing])
+
+  useEffect(() => {
+    if (!rerun) return
+    setRerun(false)
+    void run()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rerun])
+
   // Taps changed on the preview: keep them with the image and draw the preview again with them.
   const addEdits = (p: PageItem, edits: PageItem['edits']) => {
     updatePage(p.id, { edits })
@@ -361,6 +382,17 @@ export function RecognizePage() {
         // Standard notation without TAB: the app finds staves and measures; the AI copies what is printed.
         // (Not when the user picked TAB: a TAB whose lines were not found must not turn into staff notation.)
         const staff = detection && expected !== 'tab' && !detection.staves.some((x) => x.kind === 'tab') ? staffLayout(detection) : null
+        // A TAB is expected (picked, or found on the image) but too little of it was detected: rather
+        // than let the AI read the whole image on its own, stop here so the user can mark or add to it.
+        const tabFound = detection?.staves.some((x) => x.kind === 'tab') ?? false
+        if (detection && !staff && !(layout && layout.columns.length >= 3) && !page.aiFallback && (expected === 'tab' || (expected === 'auto' && tabFound))) {
+          setResults([...done])
+          setNoTab(page.id)
+          setEditing(page.id)
+          setEditMode('crop')
+          setStage('crop')
+          return
+        }
         // Not set by the user: the start of the first TAB line (clef and time signature), cut out and read on its own.
         let tsReadHere = false
         const tsStaff = !pageTs && layout ? detection?.staves.find((x) => x.kind === 'tab') : undefined
@@ -407,7 +439,9 @@ export function RecognizePage() {
           for (const g of groups) {
             const band = groups.length > 1 ? cropBand(marked, g.y0 * k, g.y1 * k) : marked
             const part = groups.length > 1 ? `This image is one line of music cut from a page; transcribe only the columns and measures listed below.` : ''
-            const answer = await requestJson(ai, { mime: 'image/jpeg', base64: await blobToBase64(await canvasToJpeg(band)) }, buildMarkedPrompt(subLayout(layout, g), { language, context: [context, part].filter(Boolean).join('\n') }), MARKED_SCHEMA, abort.current.signal)
+            // A chart of standard symbols goes under the music, for the AI to compare rests, values and marks with.
+            const sent = await withSymbolChart(band)
+            const answer = await requestJson(ai, { mime: 'image/jpeg', base64: await blobToBase64(await canvasToJpeg(sent.canvas)) }, buildMarkedPrompt(subLayout(layout, g), { language, context: [context, part].filter(Boolean).join('\n'), chart: sent.chart }), MARKED_SCHEMA, abort.current.signal)
             if (!answer || typeof answer !== 'object' || !Array.isArray((answer as MarkedAnswer).columns)) throw new AiError('badOutput', JSON.stringify(answer).slice(0, 500))
             answers.push(answer as MarkedAnswer)
           }
@@ -570,6 +604,28 @@ export function RecognizePage() {
 
       {stage === 'crop' && editingPage && working && (
         <div className="panel stack">
+          {noTab === editingPage.id && (
+            <div className="ai-notab stack">
+              <strong>{t('ai.noTab.title')}</strong>
+              <p className="small" style={{ margin: 0 }}>{t('ai.noTab.message')}</p>
+              <div className="row">
+                <button
+                  className="btn"
+                  onClick={() => {
+                    // The choice does not change the image, so the images already read are kept.
+                    setPages((ps) => ps.map((x) => (x.id === editingPage.id ? { ...x, aiFallback: true } : x)))
+                    setNoTab(null)
+                    setEditing(null)
+                    setDetected(null)
+                    setStage('pick')
+                    setRerun(true)
+                  }}
+                >
+                  {t('ai.noTab.fallback')}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="row">
             <strong>{t('ai.imageN', { n: pages.indexOf(editingPage) + 1 })}</strong>
             <span className="small muted">{t('ai.cropHint')}</span>
@@ -675,7 +731,7 @@ export function RecognizePage() {
           </label>
           <div className="row">
             <span className="spacer" />
-            <button className="btn btn-primary" onClick={() => (setEditing(null), setDetected(null), setEditMode('crop'), setStage('pick'))}>{t('ai.done')}</button>
+            <button className="btn btn-primary" onClick={() => (setEditing(null), setDetected(null), setEditMode('crop'), setNoTab(null), setStage('pick'))}>{t('ai.done')}</button>
           </div>
         </div>
       )}
@@ -820,7 +876,7 @@ function Review({ result, images, boundaries, onRetry, onCreate }: {
 
   // Warnings from the app's own checks arrive as "code:value".
   const warnings = final.warnings.map((w) => {
-    const m = /^(unreadable|columns|tuplets|reflowed|lengthWrong|grace|uncertainString):(.*)$/.exec(w)
+    const m = /^(unreadable|columns|tuplets|reflowed|lengthWrong|grace|uncertainString|chordAdded):(.*)$/.exec(w)
     if (!m) return w
     return m[1] === 'reflowed' || m[1] === 'lengthWrong' ? t(`ai.check.${m[1]}`, { list: m[2] }) : t(m[1] === 'unreadable' ? 'ai.unreadable' : `ai.check.${m[1]}`, { count: Number(m[2]) })
   })

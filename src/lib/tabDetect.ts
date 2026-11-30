@@ -69,6 +69,18 @@ export interface Staff {
   keySignature?: number
   /** TAB: where the user marked a rest on the detection preview (x of each). */
   restMarks?: number[]
+  /** TAB: strum arrows printed through its chords. */
+  strums?: Strum[]
+}
+
+/** A strum arrow through a TAB chord: down (↓) or up (↑), as printed. */
+export interface Strum {
+  x: number
+  y0: number
+  y1: number
+  dir: 'up' | 'down'
+  /** How far the arrowhead reaches either side of x (pixels). */
+  head: number
 }
 
 export interface ColumnRhythm {
@@ -482,6 +494,8 @@ function findRhythm(g: Gray, staff: Staff): (ColumnRhythm | null)[] | undefined 
     const start = Math.max(...inColumn.map((n) => n.box.y1)) + 1
     let best: Stem | null = null
     for (let x = Math.round(cx - sp * 0.5); x <= Math.round(cx + sp * 0.5); x++) {
+      // A strum arrow's tail is not a stem.
+      if (staff.strums?.some((a) => Math.abs(x - a.x) <= a.head)) continue
       // The longest dark run going down from under the lowest number.
       let y = start
       while (y < start + sp * 0.6 && !dark(x, y)) y++
@@ -864,7 +878,7 @@ function findBarLines(g: Gray, top: number, bottom: number, x0: number, x1: numb
 }
 
 /** Dark pixels in the TAB area with the lines and bar lines removed, as connected boxes. */
-function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, x1: number, bars: number[]): Box[] {
+function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, x1: number, bars: number[], erase: Box[] = []): Box[] {
   const { width: w, height: h, data } = g
   const top = Math.max(0, Math.floor(lines[0] - spacing * 0.7))
   const bottom = Math.min(h - 1, Math.ceil(lines[lines.length - 1] + spacing * 0.7))
@@ -889,6 +903,9 @@ function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, 
     }
   }
   for (const bx of bars) for (let x = Math.round(bx) - 2; x <= Math.round(bx) + 2; x++) if (x - left >= 0 && x - left < bw) for (let y = 0; y < bh; y++) ink[y * bw + x - left] = 0
+  // Strum arrows: not numbers.
+  for (const e of erase)
+    for (let y = Math.max(top, e.y0); y <= Math.min(bottom, e.y1); y++) for (let x = Math.max(left, e.x0); x <= Math.min(right, e.x1); x++) ink[(y - top) * bw + x - left] = 0
   // Connected components (8-neighbour).
   const seen = new Uint8Array(bw * bh)
   const boxes: Box[] = []
@@ -958,6 +975,40 @@ function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, 
       }
     }
   }
+  // A chord printed large: numbers on neighbouring strings touch and make one piece reaching from
+  // one string's band into the next (erasing the lines may have cut it at a line as well). Cut such
+  // a piece halfway between the lines it crosses, so each string's number gets its own box (halves
+  // cut by a line are joined again below). A piece of a stem left alone in a part is too narrow to
+  // be a number and is dropped. Only pieces as narrow as one digit: a time signature's digits, also
+  // over several lines, are printed wider. A shorter piece is cut only where it is stacked right
+  // on another piece across a line (a lone number between two lines is not two numbers).
+  const digitWidth = median(pieces.filter((b) => b.y1 - b.y0 + 1 >= spacing * 0.35 && b.y1 - b.y0 + 1 <= spacing * 1.2 && b.x1 - b.x0 + 1 <= spacing * 1.6).map((b) => b.x1 - b.x0 + 1))
+  const mids = lines.slice(1).map((ly, k) => (lines[k] + ly) / 2)
+  const stackedOn = (b: Box) =>
+    pieces.some((q) => q !== b && Math.min(q.x1, b.x1) - Math.max(q.x0, b.x0) + 1 >= (b.x1 - b.x0 + 1) * 0.5 && ((q.y1 < b.y0 && b.y0 - q.y1 <= thick + 2) || (q.y0 > b.y1 && q.y0 - b.y1 <= thick + 2)))
+  const cutPieces = pieces.map((b) => {
+    const cuts = mids.filter((m) => b.y0 < m - spacing * 0.2 && b.y1 > m + spacing * 0.2)
+    if (!cuts.length || !(b.x1 - b.x0 + 1 <= digitWidth * 1.25) || !(b.y1 - b.y0 + 1 > spacing * 1.15 || stackedOn(b))) return [b]
+    const parts: Box[] = []
+    ;[b.y0, ...cuts.map((m) => Math.floor(m) + 1)].forEach((ya, k, starts) => {
+      const yb = k + 1 < starts.length ? starts[k + 1] - 1 : b.y1
+      let px0 = Infinity
+      let px1 = -1
+      let py0 = Infinity
+      let py1 = -1
+      for (let y = ya; y <= yb; y++)
+        for (let x = b.x0; x <= b.x1; x++)
+          if (ink[(y - top) * bw + x - left]) {
+            px0 = Math.min(px0, x)
+            px1 = Math.max(px1, x)
+            py0 = Math.min(py0, y)
+            py1 = Math.max(py1, y)
+          }
+      if (px1 >= 0 && px1 - px0 + 1 >= spacing * 0.3) parts.push({ x0: px0, y0: py0, x1: px1, y1: py1 })
+    })
+    return parts
+  })
+  pieces.splice(0, pieces.length, ...cutPieces.flat())
   // Erasing a line can cut a digit whose stroke lies on it into an upper and a lower half: join
   // pieces that overlap horizontally and nearly touch across a line.
   pieces.sort((a, b) => a.y0 - b.y0)
@@ -979,6 +1030,13 @@ function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, 
     const bh2 = b.y1 - b.y0 + 1
     const bw2 = b.x1 - b.x0 + 1
     if (bh2 < spacing * 0.35 || bh2 > spacing * 1.5 || bw2 > spacing * 1.6) return false
+    // Wholly outside the outer lines and cut off by the edge of the search band, its ink going on
+    // past it: the lower part of a measure number (or text) printed above the TAB, or the top of a
+    // stem below it — not a number. (A number on the outer string straddles its line, even when a
+    // stem touches it.)
+    const goesOn = (y: number) => y >= 0 && y < h && Array.from({ length: bw2 }, (_, i) => b.x0 + i).some((x) => data[y * w + x] < INK_DARK)
+    if (b.y0 === top && b.y1 < lines[0] - thick && goesOn(top - 1)) return false
+    if (b.y1 === bottom && b.y0 > lines[lines.length - 1] + thick && goesOn(bottom + 1)) return false
     // Slide strokes and arc ends are thin diagonals: little ink for the size of their box.
     let n = 0
     for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) n += ink[(y - top) * bw + x - left]
@@ -996,6 +1054,102 @@ function findNumberBoxes(g: Gray, lines: number[], spacing: number, x0: number, 
     } else merged.push({ ...b })
   }
   return merged
+}
+
+/**
+ * Strum arrows printed through a TAB chord (↑ ↓): a thin upright line across at least one TAB line,
+ * with a solid arrowhead at one end only. Stems start under the TAB (or at a number) and have no
+ * head; bar lines run from the top line to the bottom one with nothing at their ends.
+ */
+function findStrums(g: Gray, lines: number[], spacing: number, x0: number, x1: number, bars: number[]): Strum[] {
+  const { width: w, height: h, data } = g
+  const sp = spacing
+  const dark = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && data[y * w + x] < INK_DARK
+  const ya = Math.max(0, Math.round(lines[0] - sp * 2.5))
+  const yb = Math.min(h - 1, Math.round(lines[lines.length - 1] + sp * 2.5))
+  // The longest upright dark run in each pixel column (a one-pixel gap is bridged).
+  const runs: ({ y0: number; y1: number } | null)[] = []
+  const left = Math.max(0, Math.floor(x0))
+  const right = Math.min(w - 1, Math.ceil(x1))
+  for (let x = left; x <= right; x++) {
+    let best: { y0: number; y1: number } | null = null
+    let start = -1
+    let gap = 0
+    for (let y = ya; y <= yb + 2; y++) {
+      if (y <= yb && dark(x, y)) {
+        if (start < 0) start = y
+        gap = 0
+      } else if (start >= 0 && ++gap > 1) {
+        const end = y - gap
+        if (!best || end - start > best.y1 - best.y0) best = { y0: start, y1: end }
+        start = -1
+        gap = 0
+      }
+    }
+    runs.push(best && best.y1 - best.y0 >= sp * 2 && !bars.some((b) => Math.abs(b - x) <= 3) ? best : null)
+  }
+  const out: Strum[] = []
+  for (let i = 0; i < runs.length; ) {
+    if (!runs[i]) {
+      i++
+      continue
+    }
+    let j = i
+    while (j + 1 < runs.length && runs[j + 1]) j++
+    const width = j - i + 1
+    if (width <= Math.max(2, sp * 0.25)) {
+      const mid = runs[Math.floor((i + j) / 2)]!
+      const xa = left + i
+      const xb = left + j
+      const cx = (xa + xb) / 2
+      const crossed = lines.filter((ly) => ly > mid.y0 + 1 && ly < mid.y1 - 1).length
+      // A solid head: from the tip, ink reaching out on both sides of the line, wider and wider (a
+      // triangle; the crossbar of a "4" is at its full width at once). Returns how far it reaches, 0 if none.
+      const head = (end: number, step: 1 | -1) => {
+        const reachAt: { t: number; e: number }[] = []
+        let miss = 0
+        for (let t = 0; t <= sp * 0.9; t++) {
+          const y = end + step * t
+          // On a TAB line the ink runs on along the line: those rows say nothing.
+          if (lines.some((ly) => Math.abs(y - ly) <= Math.max(2, sp * 0.1))) continue
+          let l = 0
+          while (l <= sp && dark(xa - 1 - l, y)) l++
+          let r = 0
+          while (r <= sp && dark(xb + 1 + r, y)) r++
+          if (Math.max(l, r) > sp * 0.6) return 0 // a beam or a number beside it
+          const e = Math.min(l, r)
+          // Past the head's base the ink falls back to the bare line (one thin row is let through).
+          const peak = Math.max(0, ...reachAt.map((p) => p.e))
+          if (peak >= sp * 0.12 && e < sp * 0.12 && ++miss > 1) break
+          if (e >= sp * 0.12) miss = 0
+          reachAt.push({ t, e })
+        }
+        const reach = Math.max(0, ...reachAt.map((p) => p.e))
+        if (reach < sp * 0.12) return 0
+        const tip = reachAt.find((p) => p.e >= 1)!.t
+        const full = reachAt.find((p) => p.e >= reach * 0.8)!.t
+        const wide = reachAt.filter((p) => p.e >= sp * 0.12).length
+        return wide >= Math.max(3, sp * 0.18) && full - tip >= Math.max(3, sp * 0.15) ? reach : 0
+      }
+      const up = head(mid.y0, 1)
+      const down = head(mid.y1, -1)
+      // The shaft is a bare line: away from the head, hardly any ink beside it (a "4" has its
+      // crossbar and slant there, a rest sign zigzags).
+      const bare = () => {
+        let rows = 0
+        let side = 0
+        for (let y = mid.y0 + (up ? Math.round(sp * 0.9) : 0); y <= mid.y1 - (down ? Math.round(sp * 0.9) : 0); y++) {
+          if (lines.some((ly) => Math.abs(y - ly) <= Math.max(2, sp * 0.1))) continue
+          rows++
+          if (dark(xa - 2, y) || dark(xb + 2, y)) side++
+        }
+        return rows > 0 && side <= rows * 0.15
+      }
+      if (crossed >= 1 && mid.y1 - mid.y0 >= sp * 2.5 && !!up !== !!down && bare()) out.push({ x: cx, y0: mid.y0, y1: mid.y1, dir: up ? 'up' : 'down', head: Math.ceil(Math.max(up, down) + width / 2 + 1) })
+    }
+    i = j + 1
+  }
+  return out
 }
 
 /** A highlighter stroke the user drew over one or more lines of TAB or staff (pixels of the image read). */
@@ -1342,6 +1496,34 @@ function anchorLines<S extends { kind?: 'tab' | 'staff'; lines: number[]; spacin
 }
 
 /**
+ * What a line of music holds, as a check on its kind: staff notation is note heads on stems (the
+ * "bean sprouts" 豆芽菜), TAB is fret numbers sitting on the lines. Note heads are counted with the
+ * staff's own detector (filled heads with a stem, beamed groups too) on five of its lines; numbers
+ * are boxes on the lines that are drawn with thin strokes (not solid like a head). Null when
+ * neither is clearly more: then the kind is decided from the lines as before.
+ */
+function contentKind(g: Gray, s: { lines: number[]; spacing: number; x0: number; x1: number }): 'tab' | 'staff' | null {
+  const sp = s.spacing
+  if (s.lines.length < 4 || !(sp > 3)) return null
+  // Five lines for the note-head detector: the first five, or four plus one more below.
+  const five = s.lines.length >= 5 ? s.lines.slice(0, 5) : [...s.lines, s.lines[s.lines.length - 1] + sp]
+  const probe: Staff = { kind: 'staff', lines: five, spacing: sp, x0: s.x0, x1: s.x1, barLines: [], numbers: [], columns: [] }
+  const heads = findStaffSymbols(g, probe).heads.filter((h) => h.filled).length
+  const boxes = findNumberBoxes(g, s.lines, sp, s.x0, s.x1, [])
+  const digits = boxes.filter((b) => {
+    const w = b.x1 - b.x0 + 1
+    const h = b.y1 - b.y0 + 1
+    if (h > sp * 1.3) return false
+    let ink = 0
+    for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) if (g.data[y * g.width + x] < INK_DARK) ink++
+    return ink / (w * h) < 0.55 // thin strokes, not a solid head
+  }).length
+  if (heads >= 3 && heads >= digits * 0.5) return 'staff'
+  if (digits >= 4 && heads * 4 <= digits) return 'tab'
+  return null
+}
+
+/**
  * Finds the TAB and staves on the page. With `strokes` (highlighter marks by the user), only the
  * staves they touch are taken, each as the kind marked; `strings` (0 = not known) is the number of
  * TAB lines to keep.
@@ -1350,12 +1532,35 @@ export function detectTab(input: Gray, opts: { strokes?: MarkedStroke[]; strings
   const g = enhanceContrast(input)
   const marked = opts.strokes?.length ? strokeStaves(g, opts.strokes, opts.strings ?? 0) : null
   // The TAB letters and the time signature at the start of a line correct its lines (see anchorLines).
-  const groups: { kind?: 'tab' | 'staff'; lines: number[]; spacing: number; x0: number; x1: number }[] = (marked ?? groupStaves(findLines(g))).map((s) => anchorLines(g, s))
+  // Then, where no mark said what a line is, what it holds does: note heads, or numbers on the lines.
+  // `byContent`: the kind came from what is on the lines (not from a mark).
+  type Group = { kind?: 'tab' | 'staff'; byContent?: boolean; lines: number[]; spacing: number; x0: number; x1: number }
+  const found: Group[] = marked ?? groupStaves(findLines(g))
+  const groups: Group[] = found
+    .map((s) => anchorLines(g, s))
+    .map((s) => {
+      if (s.kind) return s
+      const kind = contentKind(g, s)
+      return kind ? { ...s, kind, byContent: true } : s
+    })
   const narrow = Math.min(...groups.map((s) => s.spacing))
   const mixed = groups.some((s) => s.spacing > narrow * 1.2)
-  // Marked regions say what they are; otherwise, with both kinds present, TAB lines are the wider
-  // spaced ones, and alone, 5 lines is a staff.
+  // Marks and contents say what a line is; otherwise, with both kinds present, TAB lines are the
+  // wider spaced ones, and alone, 5 lines is a staff.
   const isTab = (s: (typeof groups)[number]) => (s.kind ? s.kind === 'tab' : mixed ? s.spacing > narrow * 1.2 : s.lines.length !== 5)
+  // Five lines that only their numbers showed to be TAB: a 5-string bass TAB, unless its bar lines
+  // run on a spacing beyond them (then it is a 6-line TAB that lost its top or bottom line).
+  for (const s of groups) {
+    if (!isTab(s) || !s.byContent || s.lines.length !== 5 || opts.strings) continue
+    const top = s.lines[0]
+    const bottom = s.lines[4]
+    const barsBelow = findBarLines(g, top, bottom + s.spacing, s.x0, s.x1).length
+    const barsAbove = findBarLines(g, top - s.spacing, bottom, s.x0, s.x1).length
+    if (barsBelow || barsAbove) {
+      if (barsBelow >= barsAbove) s.lines.push(bottom + s.spacing)
+      else s.lines.unshift(top - s.spacing)
+    }
+  }
   // A TAB with fewer lines than the others lost its top or bottom line. Bar lines run exactly from
   // the top line to the bottom one, so the side that keeps them is the right one.
   const tabCounts = groups.filter(isTab).map((s) => s.lines.length)
@@ -1363,7 +1568,8 @@ export function detectTab(input: Gray, opts: { strokes?: MarkedStroke[]; strings
   // Marked TAB stands alone, with no other TAB to compare: the string count when it is known, and
   // five lines are taken as a six-line TAB that lost one (a 5-string TAB needs the count set).
   // (The same when the TAB letters showed a staff is TAB.)
-  const usual = marked || groups.some((s) => s.kind === 'tab') ? opts.strings || (most === 5 ? 6 : most) : most
+  // (Not when only the numbers on it said it is TAB: five lines of numbers may be a 5-string bass.)
+  const usual = marked || groups.some((s) => s.kind === 'tab' && !s.byContent) ? opts.strings || (most === 5 ? 6 : most) : most
   for (const s of groups) {
     if (!isTab(s)) continue
     while (s.lines.length < usual) {
@@ -1400,10 +1606,17 @@ export function detectTab(input: Gray, opts: { strokes?: MarkedStroke[]; strings
     // TAB with rhythm under it: a stem from a number on a high string crosses every line too, but
     // goes on below the TAB; a bar line stops at the bottom line (or joins another staff).
     staff.barLines = findBarLines(g, top, bottom, s.x0, s.x1, s.lines, s.spacing, groups.flatMap((o) => (o === s ? [] : [o.lines[0], o.lines[o.lines.length - 1]])), false)
+    // Strum arrows are taken out first: they are neither numbers nor stems.
+    const strums = findStrums(g, s.lines, s.spacing, s.x0, s.x1, staff.barLines)
+    if (strums.length) staff.strums = strums
+    const arrowInk = strums.map((a) => ({ x0: Math.floor(a.x - a.head), y0: a.y0 - 1, x1: Math.ceil(a.x + a.head), y1: a.y1 + 1 }))
     // The "TAB" clef letters stand right after the start of each line.
-    const found = findNumberBoxes(g, s.lines, s.spacing, s.x0, s.x1, staff.barLines).filter((b) => (b.x0 + b.x1) / 2 > s.x0 + s.spacing * 2.2)
+    const found = findNumberBoxes(g, s.lines, s.spacing, s.x0, s.x1, staff.barLines, arrowInk).filter((b) => (b.x0 + b.x1) / 2 > s.x0 + s.spacing * 2.2)
     // A time signature in the TAB is printed much taller than the fret numbers.
-    const usualHeight = median(found.map((b) => b.y1 - b.y0 + 1))
+    // (Measured on the digit-sized boxes: small marks — dots, pieces of arcs — must not pull it down.)
+    const heights = found.map((b) => b.y1 - b.y0 + 1)
+    const digitSized = heights.filter((v) => v >= s.spacing * 0.6)
+    const usualHeight = median(digitSized.length >= heights.length * 0.25 ? digitSized : heights)
     const boxes = found.filter((b) => b.y1 - b.y0 + 1 <= usualHeight * 1.35)
     // Columns: numbers whose centres line up vertically.
     const centres = boxes.map((b) => (b.x0 + b.x1) / 2)

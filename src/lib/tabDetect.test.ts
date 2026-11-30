@@ -161,3 +161,108 @@ describe('the TAB letters and the time signature at the start of a line', () => 
     expect(d.staves.filter((s) => s.kind === 'tab').map((s) => [s.lines.length, Math.round(s.lines[0])])).toEqual([[6, 100]])
   })
 })
+
+describe('telling TAB from staff by what is on the lines', () => {
+  const DIGITS: Record<number, string[]> = {
+    3: [' ######  ', '##    ## ', '      ## ', '      ## ', '     ##  ', '  ####   ', '     ##  ', '      ## ', '      ## ', '      ## ', '##    ## ', ' ######  '],
+    5: ['######## ', '##       ', '##       ', '##       ', '######   ', '     ##  ', '      ## ', '      ## ', '      ## ', '##    ## ', ' ######  ', '         '],
+    7: ['######## ', '      ## ', '     ##  ', '     ##  ', '    ##   ', '    ##   ', '   ##    ', '   ##    ', '  ##     ', '  ##     ', '  ##     ', '         '],
+  }
+  /** Five lines (spacing 20) with either fret numbers on the lines (a 5-string bass TAB) or note heads on stems. */
+  function fiveLines(what: 'numbers' | 'notes'): Gray {
+    const width = 900
+    const height = 300
+    const data = new Uint8Array(width * height).fill(255)
+    const set = (x: number, y: number, v = 30) => (data[y * width + x] = v)
+    const lines = [100, 120, 140, 160, 180]
+    for (const y of lines) for (let x = 40; x < 860; x++) set(x, y, 60)
+    for (const bx of [40, 450, 859]) for (let y = 100; y <= 180; y++) set(bx, y, 40)
+    for (let i = 0; i < 12; i++) {
+      const cx = 80 + i * 60 + (i >= 6 ? 30 : 0)
+      const line = lines[i % 5]
+      if (what === 'numbers') {
+        // A TAB number: the line is broken around it, the digit sits on the line.
+        for (let y = line - 9; y <= line + 9; y++) for (let x = cx - 8; x <= cx + 8; x++) data[y * width + x] = 255
+        const d = DIGITS[[3, 5, 7][i % 3]]
+        d.forEach((row, r) => [...row].forEach((c, k) => c === '#' && set(cx - 4 + k, line - 6 + r)))
+      } else {
+        // A filled note head (an oval a spacing wide) with a stem going up from its right side.
+        const cy = line - (i % 2 ? 10 : 0)
+        for (let y = -8; y <= 8; y++) for (let x = -12; x <= 12; x++) if ((x / 12) ** 2 + (y / 8) ** 2 <= 1) set(cx + x, cy + y, 20)
+        for (let y = cy - 62; y <= cy; y++) {
+          set(cx + 11, y, 20)
+          set(cx + 12, y, 20)
+        }
+      }
+    }
+    return { width, height, data }
+  }
+
+  it('takes five lines with numbers on them as TAB (a 5-string bass), not as a staff', () => {
+    expect(detectTab(fiveLines('numbers')).staves.map((s) => [s.kind, s.lines.length])).toEqual([['tab', 5]])
+  })
+  it('keeps five lines with note heads on stems a staff', () => {
+    expect(detectTab(fiveLines('notes')).staves.map((s) => [s.kind, s.lines.length])).toEqual([['staff', 5]])
+  })
+})
+
+describe('chords printed large, and strum arrows', () => {
+  /**
+   * A 6-line TAB (spacing 24) with digits 26 px tall (taller than the spacing: neighbours on
+   * stacked strings touch), and a down-strum arrow through the chord's strings.
+   */
+  function chordPage(opts: { chord: number[]; arrow?: boolean; measure?: boolean; singles: [number, number][] }): Gray {
+    const width = 800
+    const height = 300
+    const data = new Uint8Array(width * height).fill(255)
+    const set = (x: number, y: number, v = 40) => (data[y * width + x] = v)
+    const lines = [60, 84, 108, 132, 156, 180]
+    for (const y of lines) for (let x = 40; x < 760; x++) set(x, y, 150)
+    for (const bx of [40, 759]) for (let y = 60; y <= 180; y++) set(bx, y, 60)
+    const digit = (x: number, string: number) => {
+      const cy = lines[string - 1]
+      for (let y = cy - 13; y <= cy + 12; y++) for (let xx = x - 6; xx <= x + 6; xx++) set(xx, y, Math.abs(y - cy) < 5 && Math.abs(xx - x) < 3 ? 255 : 40)
+    }
+    for (const string of opts.chord) digit(300, string)
+    for (const [x, string] of opts.singles) digit(x, string)
+    // A measure number printed just above the top line: only its lower part reaches the TAB's band.
+    if (opts.measure) for (let y = 26; y <= 50; y++) for (let x = 440; x <= 452; x++) set(x, y, Math.abs(y - 38) < 5 && Math.abs(x - 446) < 3 ? 255 : 40)
+    if (opts.arrow) {
+      // Shaft from above the TAB down to y 150, head: a solid triangle pointing down, tip at y 150.
+      for (let y = 30; y <= 150; y++) for (let x = 270; x <= 271; x++) set(x, y)
+      for (let y = 134; y <= 150; y++) {
+        const half = Math.round(((150 - y) / 16) * 7)
+        for (let x = 270 - half; x <= 271 + half; x++) set(x, y)
+      }
+    }
+    return { width, height, data }
+  }
+  const singles: [number, number][] = [[120, 2], [180, 5], [420, 3], [500, 1], [580, 6], [660, 4]]
+  const chordAt = (g: Gray) => {
+    const tab = detectTab(g).staves.find((s) => s.kind === 'tab')!
+    const col = tab.columns.findIndex((x) => Math.abs(x - 300) < 8)
+    return { tab, strings: tab.numbers.filter((n) => n.column === col && !n.stroke).map((n) => n.string) }
+  }
+
+  it('gives each string of a chord its own box when the stacked numbers touch', () => {
+    expect(chordAt(chordPage({ chord: [1, 2, 3], singles })).strings).toEqual([1, 2, 3])
+    expect(chordAt(chordPage({ chord: [3, 4], singles })).strings).toEqual([3, 4])
+  })
+
+  it('finds a strum arrow and its direction, and boxes no number for it', () => {
+    const { tab, strings } = chordAt(chordPage({ chord: [1, 2, 3, 4], arrow: true, singles }))
+    expect(strings).toEqual([1, 2, 3, 4])
+    expect(tab.strums?.map((a) => [Math.round(a.x), a.dir])).toEqual([[271, 'down']])
+    expect(tab.numbers.filter((n) => Math.abs((n.box.x0 + n.box.x1) / 2 - 271) < 12)).toEqual([])
+  })
+
+  it('boxes no measure number printed above the TAB, and keeps the numbers on the top line', () => {
+    const { tab } = chordAt(chordPage({ chord: [1, 2, 3], measure: true, singles }))
+    expect(tab.numbers.filter((n) => Math.abs((n.box.x0 + n.box.x1) / 2 - 446) < 12)).toEqual([])
+    expect(tab.numbers.some((n) => n.string === 1 && Math.abs((n.box.x0 + n.box.x1) / 2 - 500) < 4)).toBe(true)
+  })
+
+  it('takes no arrow where there is none', () => {
+    expect(chordAt(chordPage({ chord: [1, 2, 3], singles })).tab.strums).toBeUndefined()
+  })
+})

@@ -1079,3 +1079,5 @@ dialog.modal { border: 0; border-radius: 28px; background: var(--bg); box-shadow
 @media print { .update-bar { display: none !important; } }
 /* Adding to the detection: the preview takes taps */
 .pdf-preview.editing { cursor: crosshair; touch-action: manipulation; }
+/* Recognition stopped on an image where no usable TAB was found */
+.ai-notab { padding: 12px 14px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--danger) 12%, transparent); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); }

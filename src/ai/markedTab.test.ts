@@ -336,3 +336,33 @@ describe('rests the user marked on the detection preview', () => {
     expect(r.measures[0].beats.filter((b) => !b.tab.length)).toHaveLength(1)
   })
 })
+
+describe('chords and strum arrows', () => {
+  const d = detection()
+  d.staves[0].strums = [{ x: 52, y0: 90, y1: 145, dir: 'down', head: 4 }]
+  const layout = layoutFromDetection(d)!
+  const full = [
+    { measure: 1, timeSignature: null, events: [ev('column', 1, '4'), ev('column', 2, '8', false, true), ev('column', 3, '8', false, true), ev('column', 4, '8', false, true), ev('column', 5, '8', false, true), ev('column', 6, '8', false, true), ev('column', 7, '8', false, true)] },
+    { measure: 2, timeSignature: null, events: [ev('column', 8, '8'), ev('tie', null, '8'), ev('column', 9, '8'), ev('rest', null, '8'), ev('column', 10, '4')] },
+  ]
+
+  it('gives the strum arrow to the chord it is beside and tells the AI which columns are chords', () => {
+    expect(layout.columns.map((c) => c.strum ?? null)).toEqual(['down', null, null, null, null, null, null, null, null, null])
+    const prompt = buildMarkedPrompt(layout, { language: 'en' })
+    expect(prompt).toContain('c1: strings 2, 3, 4, 6 (chord: dashed column box) (strum arrow ↓ down beside it)')
+    expect(prompt).toContain('c2: strings 6\n')
+    expect(prompt).toContain('dashed red box around the whole column')
+    expect(prompt).toContain('strum directions')
+  })
+
+  it('takes a number the AI found inside a chord box on a string the app did not box, and warns', () => {
+    const a = answer(full)
+    a.columns[0].notes.push({ string: 5, text: '5', technique: 'none' })
+    // Not a chord column (one box): nothing is added there.
+    a.columns[1].notes.push({ string: 1, text: '0', technique: 'none' })
+    const r = markedToRecognition(a, layout)
+    expect(r.measures[0].beats[0].tab.map((n) => [n.string, n.fret])).toEqual([[2, 3], [3, 4], [4, 5], [5, 5], [6, 3]])
+    expect(r.measures[0].beats[1].tab.map((n) => n.string)).toEqual([6])
+    expect(r.warnings).toEqual(['chordAdded:1'])
+  })
+})

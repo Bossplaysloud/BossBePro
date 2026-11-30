@@ -206,6 +206,7 @@ const en: Shape<typeof zhTW> = {
     original: 'Original', result: 'Result', detected: 'Recognized as {{type}}', measures: '{{count}} bars',
     check: {
       uncertainString: '{{count}} numbers sit between two lines on the high-contrast image; their string is uncertain — check against the original',
+      chordAdded: 'The AI added {{count}} numbers in chord columns that detection had not boxed — check against the original',
       grace: '{{count}} grace notes were left out (they take no time; not supported yet)',
       columns: '{{count}} columns had been read as two beats and were joined',
       tuplets: '{{count}} incomplete tuplet groups (triplets, sextuplets …) were turned into plain notes',
@@ -234,6 +235,11 @@ const en: Shape<typeof zhTW> = {
       label: 'Skip detection: give the whole image to the AI', short: 'No detection',
       hint: 'For when the detection preview is badly wrong: no red boxes, the AI reads the whole image itself (covers, crop and note still apply).',
       previewNote: 'This image is set to skip detection: the result below is not used when recognizing.',
+    },
+    noTab: {
+      title: 'No usable TAB was found on this image: recognition stopped here',
+      message: 'The app could not find the TAB lines or numbers (the detection preview is below). Draw over each line with "Mark TAB", or add numbers and bar lines on the preview, press Done, then Recognize to go on; the images already read are kept.',
+      fallback: 'Let the AI read this image on its own and go on',
     },
     edit: {
       title: 'Add marks', number: 'Add number', rest: 'Add rest', bar: 'Add bar line', remove: 'Remove',

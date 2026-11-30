@@ -58,6 +58,8 @@ export function mergeRecognitions(results: Recognition[], tagWarning: (image: nu
     measures: usable.flatMap((r) => r.measures),
     chart,
     chordChart: charts.length ? charts.join('\n\n') : null,
+    // Checked already only when every image went through the TAB route.
+    ...(usable.length && usable.every((r) => r.measuresChecked) ? { measuresChecked: true } : {}),
     warnings: results.flatMap((r, i) => [
       ...(r.notation === 'unknown' ? [tagWarning(i + 1, '—')] : []),
       ...(r.warnings ?? []).map((w) => tagWarning(i + 1, w)),

@@ -78,6 +78,8 @@ export interface Recognition {
   /** Older/simple form of a chord chart: "[C]lyrics" text. */
   chordChart?: string | null
   warnings: string[]
+  /** The measures were already fixed and checked against the time signature (the TAB route): converting only reads them. */
+  measuresChecked?: boolean
 }
 
 /** The beat's tuplet number (3, 5 or 6), also from the older `triplet` flag; 0 = none. */

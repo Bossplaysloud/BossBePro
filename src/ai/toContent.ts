@@ -115,7 +115,8 @@ export function toImportedSheet(r: Recognition, fallbackTitle: string): Imported
     signatures.push(next)
     return next
   }, timeSignature)
-  const checked = r.notation === 'chord' ? null : checkMeasures(r.measures, (i) => signatures[i], r.notation === 'tab')
+  // Measures the TAB route already fixed are not re-timed a second time (and not warned about twice).
+  const checked = r.notation === 'chord' || r.measuresChecked ? null : checkMeasures(r.measures, (i) => signatures[i], r.notation === 'tab')
   if (checked) {
     if (checked.merged) warnings.push(`columns:${checked.merged}`)
     if (checked.tuplets) warnings.push(`tuplets:${checked.tuplets}`)

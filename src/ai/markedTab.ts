@@ -27,7 +27,12 @@ export interface MarkedColumn {
   /** Older form of `tuplet` (true = 3), still read when `tuplet` is absent. */
   triplet?: boolean
   boxes: { string: number; box: Box; uncertain?: boolean; link?: 'arc' | 'slide' | 'slideOut'; linkTo?: number }[]
+  /** A strum arrow printed beside it (measured): ↓ down or ↑ up. */
+  strum?: 'up' | 'down'
 }
+
+/** Two or more numbers in one column: a chord, sent with a box around the whole column as well. */
+export const isChordColumn = (c: MarkedColumn) => c.boxes.length >= 2
 
 export interface MarkedMeasure {
   no: number // 1-based within the image
@@ -80,6 +85,13 @@ export function layoutFromDetection(d: Detection): MarkedLayout | null {
       columns.push(column)
       return [column]
     })
+    // A strum arrow belongs to the chord it is printed beside, usually just left of it.
+    for (const a of s.strums ?? []) {
+      const near = ids.filter((c) => Math.abs(c.x - a.x) <= s.spacing * 1.6)
+      const right = near.filter((c) => c.x > a.x)
+      const pick = (right.length ? right : near).sort((p, q) => Math.abs(p.x - a.x) - Math.abs(q.x - a.x))[0]
+      if (pick) pick.strum = a.dir
+    }
     // The bracket's number as read on the staff above; when it could not be read, six columns under
     // one bracket make a sextuplet, others a triplet.
     for (const [c, k] of bracketOf) {
@@ -136,6 +148,19 @@ export function markImage(src: HTMLCanvasElement, d: Detection, layout: MarkedLa
   ctx.strokeStyle = 'rgba(229, 57, 53, 0.9)'
   ctx.lineWidth = Math.max(1, f * 0.6)
   for (const c of layout.columns) for (const { box } of c.boxes) ctx.strokeRect((box.x0 - 1.5) * f, (box.y0 - 1.5) * f, (box.x1 - box.x0 + 3) * f, (box.y1 - box.y0 + 3) * f)
+  // A chord: a dashed box around its whole column, top line to bottom line, so a number the app
+  // did not box (stacked numbers touching) is still inside a box the AI reads.
+  ctx.setLineDash([3 * f, 2 * f])
+  for (const c of layout.columns) {
+    if (!isChordColumn(c)) continue
+    const s = d.staves[c.staff]
+    const x0 = Math.min(...c.boxes.map((b) => b.box.x0)) - s.spacing * 0.3
+    const x1 = Math.max(...c.boxes.map((b) => b.box.x1)) + s.spacing * 0.3
+    const y0 = s.lines[0] - s.spacing * 0.6
+    const y1 = s.lines[s.lines.length - 1] + s.spacing * 0.6
+    ctx.strokeRect(x0 * f, y0 * f, (x1 - x0) * f, (y1 - y0) * f)
+  }
+  ctx.setLineDash([])
   ctx.fillStyle = '#e53935'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'top'
@@ -176,7 +201,7 @@ export const MARKED_SCHEMA = {
           id: { type: 'integer', description: 'The red column number under the TAB' },
           notes: {
             type: 'array',
-            description: 'One entry per box of the column, top to bottom, on the strings given in the list',
+            description: 'One entry per box of the column, top to bottom, on the strings given in the list; for a chord column (dashed box around the whole column), also every number inside the dashed box that has no thin box of its own, with the string (line) it sits on',
             items: {
               type: 'object',
               additionalProperties: false,
@@ -236,10 +261,11 @@ export interface MarkedAnswer {
   warnings: string[]
 }
 
-export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW' | 'en'; context?: string }) {
+/** `chart`: a reference chart of standard symbols is printed under the music on the image. */
+export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW' | 'en'; context?: string; chart?: boolean }) {
   const lang = opts.language === 'zh-TW' ? 'Traditional Chinese (繁體中文)' : 'English'
   const columns = layout.columns
-    .map((c) => `c${c.id}: strings ${c.boxes.map((b) => b.string).join(', ')}${c.grace ? ' (small numbers: a grace note)' : ''}${colTuplet(c) ? ' (under a tuplet bracket)' : ''}${restLike(c, layout.strings) ? ' (no stem under it: a rest sign, or a whole note)' : ''}`)
+    .map((c) => `c${c.id}: strings ${c.boxes.map((b) => b.string).join(', ')}${isChordColumn(c) ? ' (chord: dashed column box)' : ''}${c.strum ? ` (strum arrow ${c.strum === 'down' ? '↓ down' : '↑ up'} beside it)` : ''}${c.grace ? ' (small numbers: a grace note)' : ''}${colTuplet(c) ? ' (under a tuplet bracket)' : ''}${restLike(c, layout.strings) ? ' (no stem under it: a rest sign, or a whole note)' : ''}`)
     .join('\n')
   // Where the user marked a rest: before the column that follows it, or at the end.
   const restsOf = (m: MarkedMeasure) =>
@@ -252,11 +278,16 @@ export function buildMarkedPrompt(layout: MarkedLayout, opts: { language: 'zh-TW
     'I have already located every fret number: each has a thin red box, and each column of numbers has a red column number printed under the TAB. Trust these marks: do not look for other numbers and do not move numbers to other strings or columns.',
     '',
     '1. Columns: for every column below, read what is written in each of its boxes, on the strings given, top to bottom. Copy it exactly ("3", "12"); "x" for a dead note, "(5)" for a ghost note, "<12>" or "12" with "N.H."/"Harm." for a harmonic, "" if the box holds no fret number. Technique starting at that note: bend (b, or a curved arrow up with "full", "1/2"), release (r), vibrato (~ or a wavy line), palmMute (P.M. with a dashed line over it), letRing (let ring with a dashed line), harmonic; list in "marks" the bend amount ("½", "full"), vibrato, harmonic ("N.H." / "A.H.") and tapping ("T") printed at that number; for an arc with H or P, or a slide (sl., / or \\), just say hammer, pull or slide — the app measures these itself; otherwise "none".',
+    layout.columns.some(isChordColumn)
+      ? '   Chords: a column with two or more numbers (played together) also has a dashed red box around the whole column, from the top line to the bottom line. Read every number inside it, top to bottom, one per line it sits on. If a number inside the dashed box has no thin box of its own (stacked numbers that touch), add it too, with its string (1 = top line) — never a number outside the dashed box, and never two on one string.'
+      : '',
+    layout.columns.some((c) => c.strum) ? '   Arrows (↑ ↓) drawn through or beside a chord are strum directions: they are not numbers, stems or rhythm.' : '',
     '   Rest signs are not fret numbers, even inside the TAB lines: an eighth rest looks like a 7 with a dot at its top (𝄾), a sixteenth rest has two such dots, a quarter rest is a zigzag (𝄽), a half rest is a small block sitting on a line and a whole rest a block hanging from a line. For a box holding a rest sign, answer "rest".',
     '2. Measures: for every measure below, give its rhythm left to right as events: one "column" event for each of its columns, in order, each exactly once (a column read as "rest" too, with the value of that rest); a "rest" event where the rhythm shows a rest; a "tie" event where a note is held on from the previous one with no new TAB number (a curved tie in the staff), meaning the previous notes are held.',
     '   Where to read the rhythm: if a staff is printed above the TAB, a faint red dashed line runs from each column up through it — the staff note or chord on that line belongs to that column; take the value from its head, stem, flags, beams and dots. Staff notes with no line through them are rests or tied notes (tie events). If the rhythm is printed under the TAB instead (stems hanging below the numbers), read it there: a stem alone = quarter, a shorter or hollow-headed stem = half, no stem = whole, one beam or flag = eighth, two = sixteenth, three = thirty-second, a dot beside the stem adds half, and rest symbols between stems are rests.',
     '   Values: tuplet = the number printed on the bracket (3 triplet, 6 sextuplet, 5) for exactly the notes under it, 0 otherwise; six sixteenths under a "6" are one sextuplet (6), not two triplets. In 6/8, 9/8 and 12/8 the eighths are beamed in threes (one beat = three eighths). The events of each measure must add up to the time signature (6/8 = six eighths, 3/4 = three quarters); a short first measure is a pickup.',
     '3. Copy the title, tempo, time signature, key, capo (e.g. "Capo fret 3" → 3) and tuning when written.',
+    opts.chart ? 'Under the music, below a thick black line, is a REFERENCE CHART of standard symbols. It is not part of the sheet: read nothing from it as music. Compare the rests, note values, time signatures, tuplets and TAB marks on the sheet with it; under each symbol it says what to answer for it.' : '',
     layout.columns.some((c) => c.rhythm) ? 'The app has already measured the rhythm printed under the TAB; still list every column in order, and add the rests and tied notes you see.' : '',
     layout.measures.some((m) => m.rests?.length) ? 'Where the user marked a rest, a rest is printed: give a "rest" event exactly there, with the value printed.' : '',
     opts.context ?? '',
@@ -378,6 +409,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   let ts = parseTs(a.timeSignature) ?? [4, 4]
   const reflowed: number[] = []
   const wrong: number[] = []
+  let added = 0 // numbers the AI added in chord columns
   // Every played column in order, to join notes by the arcs and slides the app measured.
   const sequence: { column: number; notes: RecognizedTabNote[]; grace?: boolean }[] = []
   const edges: { index: number; no: number; have: number; total: number; out: { beats: RecognizedBeat[] }; retime: (bs: RecognizedBeat[]) => RecognizedBeat[] | null; fill: (bs: RecognizedBeat[]) => RecognizedBeat[] | null }[] = []
@@ -398,6 +430,19 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
         const note = r ? readNote(string, r.text, r.technique, r.marks) : null
         return note ? [note] : []
       })
+      // A chord: numbers the AI read inside the dashed column box on strings the app did not box.
+      if (isChordColumn(col)) {
+        const extra = read.flatMap((r) => {
+          if (!Number.isInteger(r.string) || r.string < 1 || r.string > layout.strings || col.boxes.some((b) => b.string === r.string) || tab.some((n) => n.string === r.string)) return []
+          const note = readNote(r.string, r.text, r.technique, r.marks)
+          return note ? [note] : []
+        })
+        if (extra.length) {
+          tab.push(...extra)
+          tab.sort((a, b) => a.string - b.string)
+          added += extra.length
+        }
+      }
       // A rest sign boxed as a number: a rest of the value the AI gave it.
       if (!tab.length && read.some((n) => /^rest$/i.test(n.text.trim()))) return { beat: { ...blankBeat(e?.duration ?? '4'), dotted: !!e?.dotted }, x: col.x, known: !!e }
       if (!tab.length) return null
@@ -548,6 +593,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
   linkNotes(sequence, layout)
   const unsure = layout.columns.flatMap((c) => c.boxes.filter((b) => b.uncertain && notesOf.get(c.id)?.some((n) => n.string === b.string && n.text.trim())))
   if (unsure.length) warnings.push(`uncertainString:${unsure.length}`)
+  if (added) warnings.push(`chordAdded:${added}`)
   if (reflowed.length) warnings.push(`reflowed:${reflowed.join(', ')}`)
   if (wrong.length) warnings.push(`lengthWrong:${wrong.join(', ')}`)
   return {
@@ -562,6 +608,7 @@ export function markedToRecognition(a: MarkedAnswer, layout: MarkedLayout): Reco
     measures,
     chart: { originalKey: null, writtenKey: null, maleKey: null, femaleKey: null, patterns: [], sections: [] },
     warnings,
+    measuresChecked: true,
   }
 }
 

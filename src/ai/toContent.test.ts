@@ -93,3 +93,24 @@ describe('schema', () => {
     expect([tupletOf({ tuplet: 6 }), tupletOf({ triplet: true }), tupletOf({ tuplet: 0, triplet: true }), tupletOf({})]).toEqual([6, 3, 0, 0])
   })
 })
+
+describe('measures the TAB route already checked', () => {
+  const beat = (duration: RecognizedBeat['duration']): RecognizedBeat => ({ duration, dotted: false, tuplet: 0, chord: null, lyric: null, tab: [{ string: 1, fret: 3, dead: false, tie: false, techniques: [] }], pitch: null, degree: null, tie: false, x: null })
+  // 4/4 measure one eighth short: the conversion would re-time it, unless it was checked already.
+  const r = (checked: boolean): Recognition => ({
+    notation: 'tab', title: null, strings: 6, tuning: null, key: null, timeSignature: '4/4', tempo: null, capo: null,
+    measures: [{ timeSignature: null, start: null, end: null, beats: ['4', '4', '4', '8'].map((d) => ({ ...beat(d as RecognizedBeat['duration']), x: null })) }],
+    chart: emptyChart(), chordChart: null, warnings: checked ? ['lengthWrong:1'] : [], ...(checked ? { measuresChecked: true } : {}),
+  })
+
+  it('reads them as they are, and does not warn twice', () => {
+    const s = toImportedSheet(r(true), 'x')
+    expect(s.warnings.filter((w) => w.startsWith('lengthWrong') || w.startsWith('reflowed'))).toEqual(['lengthWrong:1'])
+    expect((s.content as { measures: { beats: { duration: number }[] }[] }).measures[0].beats.map((b) => b.duration)).toEqual([4, 4, 4, 8])
+  })
+
+  it('still checks measures from the other routes', () => {
+    const s = toImportedSheet(r(false), 'x')
+    expect(s.warnings.some((w) => w.startsWith('lengthWrong') || w.startsWith('reflowed'))).toBe(true)
+  })
+})

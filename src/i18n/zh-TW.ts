@@ -202,6 +202,7 @@ const zhTW = {
     original: '原圖', result: '辨識結果', detected: '辨識為 {{type}}', measures: '{{count}} 個小節',
     check: {
       uncertainString: '有 {{count}} 個數字在高對比圖上落在兩條弦之間，無法確定是哪一弦，請對照原圖',
+      chordAdded: 'AI 在和弦欄補上了 {{count}} 個偵測時漏框的數字，請對照原圖確認',
       grace: '略過 {{count}} 個倚音（裝飾小音符，不佔拍子；這一版還不支援）',
       columns: '有 {{count}} 處同一欄的音被拆成兩拍，已合併',
       tuplets: '有 {{count}} 組連音（三連音、六連音…）不完整，已取消連音',
@@ -230,6 +231,11 @@ const zhTW = {
       label: '不用自動偵測，整張直接交給 AI', short: '不用自動偵測',
       hint: '偵測預覽錯得很多時使用：不畫紅框，讓 AI 自己看整張圖（遮蓋、裁切和備註仍然有效）。',
       previewNote: '這張圖已設定「不用自動偵測」，辨識時不會用到下面的偵測結果。',
+    },
+    noTab: {
+      title: '這張圖沒偵測到可用的 TAB，辨識先停在這裡',
+      message: '程式找不到 TAB 的譜線或數字（下方是偵測預覽）。可以用「標 TAB」螢光筆畫過每一行，或在偵測預覽裡補數字、補小節線，按「完成」後再按「開始辨識」繼續；前面已辨識的圖片會保留。',
+      fallback: '改由 AI 直接讀這張，繼續辨識',
     },
     edit: {
       title: '補標記', number: '補數字', rest: '補休止符', bar: '補小節線', remove: '刪除',
